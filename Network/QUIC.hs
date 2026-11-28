@@ -84,6 +84,12 @@ module Network.QUIC (
     wait0RTTReady,
     wait1RTTReady,
     waitEstablished,
+    wait0RTTReadySTM,
+    wait1RTTReadySTM,
+    waitEstablishedSTM,
+    wait0RTTReadyWith,
+    wait1RTTReadyWith,
+    waitEstablishedWith,
     waitFinishedSTM,
 
     -- * Exceptions and Errors
