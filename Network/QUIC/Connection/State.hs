@@ -13,6 +13,12 @@ module Network.QUIC.Connection.State (
     wait0RTTReady,
     wait1RTTReady,
     waitEstablished,
+    wait0RTTReadySTM,
+    wait1RTTReadySTM,
+    waitEstablishedSTM,
+    wait0RTTReadyWith,
+    wait1RTTReadyWith,
+    waitEstablishedWith,
     readConnectionFlowTx,
     addTxData,
     setTxMaxData,
@@ -81,21 +87,60 @@ isConnectionClosed Connection{..} = atomically $ do
 
 -- | Waiting until 0-RTT data can be sent.
 wait0RTTReady :: Connection -> IO ()
-wait0RTTReady conn = waitState conn ReadyFor0RTT
+wait0RTTReady = atomically . wait0RTTReadySTM
 
 -- | Waiting until 1-RTT data can be sent.
 wait1RTTReady :: Connection -> IO ()
-wait1RTTReady conn = waitState conn ReadyFor1RTT
+wait1RTTReady = atomically . wait1RTTReadySTM
 
 -- | For clients, waiting until HANDSHAKE_DONE is received.
 --   For servers, waiting until a TLS stack reports that the handshake is complete.
 waitEstablished :: Connection -> IO ()
-waitEstablished conn = waitState conn Established
+waitEstablished = atomically . waitEstablishedSTM
+
+-- | 'wait0RTTReady' in 'STM', to be combined with 'orElse'.
+--
+--   @since 0.4.0
+wait0RTTReadySTM :: Connection -> STM ()
+wait0RTTReadySTM conn = waitStateSTM conn ReadyFor0RTT
+
+-- | 'wait1RTTReady' in 'STM', to be combined with 'orElse'.
+--
+--   @since 0.4.0
+wait1RTTReadySTM :: Connection -> STM ()
+wait1RTTReadySTM conn = waitStateSTM conn ReadyFor1RTT
+
+-- | 'waitEstablished' in 'STM', to be combined with 'orElse'.
+--
+--   @since 0.4.0
+waitEstablishedSTM :: Connection -> STM ()
+waitEstablishedSTM conn = waitStateSTM conn Established
+
+-- | 'wait0RTTReady', giving up with 'Left' once the 'STM' action returns.
+--
+--   @since 0.4.0
+wait0RTTReadyWith :: Connection -> STM a -> IO (Either a ())
+wait0RTTReadyWith conn = waitWith (wait0RTTReadySTM conn)
+
+-- | 'wait1RTTReady', giving up with 'Left' once the 'STM' action returns.
+--
+--   @since 0.4.0
+wait1RTTReadyWith :: Connection -> STM a -> IO (Either a ())
+wait1RTTReadyWith conn = waitWith (wait1RTTReadySTM conn)
+
+-- | 'waitEstablished', giving up with 'Left' once the 'STM' action returns.
+--
+--   @since 0.4.0
+waitEstablishedWith :: Connection -> STM a -> IO (Either a ())
+waitEstablishedWith conn = waitWith (waitEstablishedSTM conn)
+
+waitWith :: STM () -> STM a -> IO (Either a ())
+waitWith ready giveUp = atomically $ (Right <$> ready) `orElse` (Left <$> giveUp)
 
 -- | A closed connection reaches no state any more: 'ConnectionIsClosed'
 --   is thrown then, rather than waiting for ever.
-waitState :: Connection -> ConnectionState -> IO ()
-waitState conn@Connection{..} st = atomically $ ready `orElse` waitFinishedSTM conn
+waitStateSTM :: Connection -> ConnectionState -> STM ()
+waitStateSTM conn@Connection{..} st = ready `orElse` waitFinishedSTM conn
   where
     ready = do
         cs <- readTVar $ connectionState connState
