@@ -41,20 +41,15 @@ import Network.QUIC.Types
 run :: ServerConfig -> (Connection -> IO ()) -> IO ()
 run conf server = do
     labelMe "QUIC run"
-    stvar <- newTVarIO Running
-    let stopNow = stopping stvar
-    installShutdownHandler conf stopNow
     -- Outside handleLogUnit on purpose.  If the addresses cannot be bound
     -- there is no server, and that is the caller's business: swallowing it
     -- returned from 'run' as if all were well, having never reached
     -- onServerReady, and left anyone waiting on that hook waiting for good.
     -- An IOSpec run wedged for two and a half days that way, on a port the
     -- previous test had not finished releasing.
-    E.bracket (setup stvar stopNow) (teardown stopNow) $ \_ -> handleLogUnit debugLog $ do
+    E.bracket setup teardown $ \(dispatch, _) -> handleLogUnit debugLog $ do
         onServerReady $ scHooks conf
-        atomically $ do
-            st <- readTVar stvar
-            check $ st == Stopped
+        waitStopped conf dispatch
   where
     debugLog _msg = return ()
     -- 'setup' is this bracket's acquire, so 'teardown' does not run when it
@@ -62,21 +57,22 @@ run conf server = do
     -- port is taken leaves the first socket bound and the token manager
     -- thread running, for good.  Each step frees what the steps before it
     -- took, which for a list means each element frees itself.
-    setup stvar stopNow = do
-        dispatch <- newDispatch conf stopNow
+    setup = do
+        dispatch <- newDispatch conf
+        installShutdownHandler conf $ stopServerNow dispatch
         let forkConn acc =
                 spawnConnection dispatch $
                     runServer conf server dispatch acc
         flip E.onException (clearDispatch dispatch) $ do
             ssas <- openAll $ scAddresses conf
-            runAll dispatch conf stvar forkConn ssas
+            runAll dispatch conf forkConn ssas
                 `E.onException` do
-                    stopNow
+                    stopServerHard dispatch
                     waitNoDispatcher dispatch
                     mapM_ NS.unsafeClose ssas
             return (dispatch, ssas)
     -- Telling the dispatchers, and then waiting for them.  They end where
-    -- they wait, on the stop variable 'stopping' sets; nothing is thrown at
+    -- they wait, on the state 'stopServerHard' sets; nothing is thrown at
     -- them, which matters because on Windows an exception would not reach a
     -- thread blocked in a socket call anyway.
     --
@@ -88,9 +84,9 @@ run conf server = do
     -- The usual way here is through the shutdown handler, which has already
     -- done this; doing it again is free.  The way that had not, until now,
     -- is 'run' being cancelled from outside.
-    teardown :: IO () -> (Dispatch, [NS.Socket]) -> IO ()
-    teardown stopNow (dispatch, ssas) = do
-        stopNow
+    teardown :: (Dispatch, [NS.Socket]) -> IO ()
+    teardown (dispatch, ssas) = do
+        stopServerHard dispatch
         clearDispatch dispatch
         waitNoDispatcher dispatch
         shutdownConnections conf dispatch
@@ -107,34 +103,30 @@ run conf server = do
 runWithSockets :: [NS.Socket] -> ServerConfig -> (Connection -> IO ()) -> IO ()
 runWithSockets ssas conf server = do
     labelMe "QUIC runWithSockets"
-    stvar <- newTVarIO Running
-    let stopNow = stopping stvar
-    installShutdownHandler conf stopNow
     -- As in 'run'.
-    E.bracket (setup stvar stopNow) (teardown stopNow) $ \_ -> handleLogUnit debugLog $ do
+    E.bracket setup teardown $ \dispatch -> handleLogUnit debugLog $ do
         onServerReady $ scHooks conf
-        atomically $ do
-            st <- readTVar stvar
-            check $ st == Stopped
+        waitStopped conf dispatch
   where
     debugLog _msg = return ()
     -- As in 'run'.  The sockets are the caller's here, so only the token
     -- manager and the dispatchers are ours to free.
-    setup stvar stopNow = do
-        dispatch <- newDispatch conf stopNow
+    setup = do
+        dispatch <- newDispatch conf
+        installShutdownHandler conf $ stopServerNow dispatch
         let forkConn acc =
                 spawnConnection dispatch $
                     runServer conf server dispatch acc
         flip E.onException (clearDispatch dispatch) $ do
-            runAll dispatch conf stvar forkConn ssas
-                `E.onException` (stopNow >> waitNoDispatcher dispatch)
+            runAll dispatch conf forkConn ssas
+                `E.onException` (stopServerHard dispatch >> waitNoDispatcher dispatch)
             return dispatch
     -- As in 'run'.  The caller's sockets are not closed here, but the
     -- dispatchers are still waited for: the caller is free to close them
     -- the moment this returns.
-    teardown :: IO () -> Dispatch -> IO ()
-    teardown stopNow dispatch = do
-        stopNow
+    teardown :: Dispatch -> IO ()
+    teardown dispatch = do
+        stopServerHard dispatch
         clearDispatch dispatch
         waitNoDispatcher dispatch
         shutdownConnections conf dispatch
@@ -157,13 +149,20 @@ runWithSockets ssas conf server = do
 installShutdownHandler :: ServerConfig -> IO () -> IO ()
 installShutdownHandler = scInstallShutdownHandler
 
--- | Telling this server to stop: the state the dispatchers read, and then
---   the datagram that gets them to read it.
--- The dispatchers wait on this variable and on their receive at once, so
--- setting it is all there is to stopping them: nothing has to be sent to
--- the sockets and nothing has to be thrown into the threads.
-stopping :: TVar ServerState -> IO ()
-stopping stvar = atomically $ writeTVar stvar Stopped
+-- | Waiting until this server is told to stop.  Told to drain, it waits
+--   for its connections to end, for 'scShutdownGrace' at most, and then
+--   stops: the dispatchers end, and the connections left are closed.
+-- The dispatchers wait on the state and on their receive at once, so
+-- setting it is all there is to stopping them.
+waitStopped :: ServerConfig -> Dispatch -> IO ()
+waitStopped conf dispatch = do
+    st <- atomically $ do
+        st <- readTVar $ serverState dispatch
+        check $ st /= Running
+        return st
+    when (st == Draining) $ do
+        void $ waitNoConnection dispatch $ scShutdownGrace conf
+        stopServerHard dispatch
 
 -- | Ending the connections the server still has, while the sockets are
 --   still open.
@@ -221,11 +220,11 @@ shutdownConnections conf dispatch = loop
 runAll
     :: Dispatch
     -> ServerConfig
-    -> TVar ServerState
     -> (Accept -> IO ())
     -> [NS.Socket]
     -> IO ()
-runAll dispatch conf stvar forkConn = mapM_ $ runDispatcher dispatch conf stvar forkConn
+runAll dispatch conf forkConn =
+    mapM_ $ runDispatcher dispatch conf (serverState dispatch) forkConn
 
 -- Typically, ConnectionIsClosed breaks acceptStream.
 -- And the exception should be ignored.
@@ -414,6 +413,7 @@ createServerConnection conf@ServerConfig{..} dispatch Accept{..} = do
             setTokenManager conn mgr
             --
             setStopServer conn $ stopServerNow dispatch
+            atomically $ writeTVar (connServerStopping conn) $ serverStoppingSTM dispatch
             writeIORef (connForkCloser conn) $ forkCloserOn dispatch
             --
             setRegister conn accRegister accUnregister

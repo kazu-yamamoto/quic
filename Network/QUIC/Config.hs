@@ -222,13 +222,21 @@ data ServerConfig = ServerConfig
     -- exception of it so that a server finishing is not an error.  A server
     -- that is going away is saying something else, and the application
     -- protocol is where it is said: HTTP/3 has H3_NO_ERROR (0x100) for it.
+    , scShutdownGrace :: Int
+    -- ^ How long, in microseconds, a server told to stop waits for its
+    --   connections to end by themselves before closing them.  Meanwhile
+    --   new connections are refused, and 'waitServerStoppingSTM' tells
+    --   each connection.  0 or less, the default, closes them at once.
+    --
+    --   @since 0.4.0
     , scInstallShutdownHandler :: IO () -> IO ()
     -- ^ Handed the action that stops this server, once, as the server
     -- starts.  Keeping it is what lets the caller stop a server that has no
     -- connections to stop it through, and stopping one this way closes no
     -- socket and raises nothing: the dispatchers see it where they wait for
     -- a datagram and end, the connections are told the server is going, and
-    -- 'run' returns.  The default does nothing with it.
+    -- 'run' returns.  With 'scShutdownGrace', the connections are given
+    -- that long first.  The default does nothing with it.
     }
 
 -- | The default value for server configuration.
@@ -261,5 +269,6 @@ defaultServerConfig =
         , scDebugLog = Nothing
         , scTicketLifetime = 7200
         , scCloseReason = (ApplicationProtocolError 0, "server is closing")
+        , scShutdownGrace = 0
         , scInstallShutdownHandler = \_ -> return ()
         }

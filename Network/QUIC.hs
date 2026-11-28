@@ -91,6 +91,7 @@ module Network.QUIC (
     wait1RTTReadyWith,
     waitEstablishedWith,
     waitFinishedSTM,
+    waitServerStoppingSTM,
 
     -- * Exceptions and Errors
     QUICException (..),
