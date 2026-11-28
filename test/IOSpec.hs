@@ -2149,7 +2149,7 @@ testCancelledClient cc sc waitS = do
 testWaitClosers :: Microseconds -> Int -> Maybe Bool -> IO ()
 testWaitClosers allowed takes want = do
     sc <- makeTestServerConfig
-    E.bracket (newDispatch sc (return ())) clearDispatch $ \d -> do
+    E.bracket (newDispatch sc) clearDispatch $ \d -> do
         ended <- newIORef False
         forkCloserOn d allowed (threadDelay takes >> writeIORef ended True) (return ())
         r <- Timeout.timeout 5000000 $ waitClosers d

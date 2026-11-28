@@ -11,6 +11,7 @@ module ShutdownSpec where
 
 import Control.Concurrent
 import Control.Concurrent.Async
+import Control.Concurrent.STM (atomically)
 import qualified Control.Exception as E
 import qualified Network.Socket as NS
 import qualified System.Timeout as T
@@ -41,7 +42,6 @@ spec = describe "the shutdown handler" $ do
     it "tells a connected client before it goes" $
         withServerSocket $ \sock -> do
             (sc, ready, stopVar) <- shutdownServerConfig
-            let forever' = threadDelay 30000000
             -- Said from the server's side of the connection, not the
             -- client's: the server reaches its application once the
             -- handshake is behind it and the connection is one it has, and
@@ -70,7 +70,6 @@ spec = describe "the shutdown handler" $ do
     it "waits for a connection whose application is still finishing" $
         withServerSocket $ \sock -> do
             (sc, ready, stopVar) <- shutdownServerConfig
-            let forever' = threadDelay 30000000
             serving <- newEmptyMVar
             finished <- newEmptyMVar
             -- An application that takes its time on the way out, and says
@@ -90,6 +89,76 @@ spec = describe "the shutdown handler" $ do
                     -- which is the whole point: a take that has to wait
                     -- here is a server that returned too early.
                     tryTakeMVar finished `shouldReturn` Just ()
+
+    describe "with a grace" $ do
+        it "tells a connection, which still hears its peer, and returns once it ends" $
+            withServerSocket $ \sock -> do
+                (sc, ready, stopVar) <- graceServerConfig 3000000
+                serving <- newEmptyMVar
+                -- Told, then answering a stream opened after the stop.
+                let app conn = do
+                        putMVar serving ()
+                        atomically $ waitServerStoppingSTM conn
+                        strm <- acceptStream conn
+                        _ <- recvStream strm 1024
+                        sendStream strm "bye"
+                        closeStream strm
+                withAsync (runWithSockets [sock] sc app) $ \server -> do
+                    takeMVar ready
+                    stopNow <- takeMVar stopVar
+                    r <- C.run clientConfig $ \conn -> do
+                        takeMVar serving
+                        stopNow
+                        strm <- stream conn
+                        sendStream strm "hi"
+                        shutdownStream strm
+                        recvStream strm 1024
+                    r `shouldBe` "bye"
+                    -- Well within the grace.
+                    ended <- T.timeout 2000000 $ wait server
+                    ended `shouldBe` Just ()
+
+        it "closes a connection still open once the grace is over" $
+            withServerSocket $ \sock -> do
+                (sc, ready, stopVar) <- graceServerConfig 1000000
+                serving <- newEmptyMVar
+                let app _ = putMVar serving () >> forever'
+                withAsync (runWithSockets [sock] sc app) $ \server -> do
+                    takeMVar ready
+                    stopNow <- takeMVar stopVar
+                    withAsync (C.run clientConfig (\_ -> forever')) $ \peer -> do
+                        takeMVar serving
+                        stopNow
+                        early <- T.timeout 500000 $ waitCatch peer
+                        early `shouldSatisfy` isNothing'
+                        ended <- T.timeout 5000000 $ wait server
+                        ended `shouldBe` Just ()
+                        told <- T.timeout 5000000 $ waitCatch peer
+                        told `shouldSatisfy` wasToldTheServerIsClosing
+
+        it "refuses a new connection meanwhile" $
+            withServerSocket $ \sock -> do
+                (sc, ready, stopVar) <- graceServerConfig 3000000
+                serving <- newEmptyMVar
+                let app _ = putMVar serving () >> forever'
+                withAsync (runWithSockets [sock] sc app) $ \_ -> do
+                    takeMVar ready
+                    stopNow <- takeMVar stopVar
+                    withAsync (C.run clientConfig (\_ -> forever')) $ \_ -> do
+                        takeMVar serving
+                        stopNow
+                        C.run clientConfig (\_ -> return ()) `shouldThrow` refused
+  where
+    forever' = threadDelay 30000000
+    isNothing' = maybe True (const False)
+    refused (TransportErrorIsReceived te _) = te == ConnectionRefused
+    refused _ = False
+
+-- | 'shutdownServerConfig' with a grace.
+graceServerConfig :: Int -> IO (ServerConfig, MVar (), MVar (IO ()))
+graceServerConfig grace = do
+    (sc, ready, stopVar) <- shutdownServerConfig
+    return (sc{scShutdownGrace = grace}, ready, stopVar)
 
 -- | Whether the client ended because the server said so, rather than
 --   because it waited out its idle timeout on a connection that had stopped

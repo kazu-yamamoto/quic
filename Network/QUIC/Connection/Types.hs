@@ -392,6 +392,8 @@ data Connection = Connection
     , connForkCloser :: IORef (Microseconds -> IO () -> IO () -> IO ())
     -- ^ Forking the closer: how long it may run, its body, and what
     -- follows it however it ends
+    , connServerStopping :: TVar (STM ())
+    -- ^ Returning once the server is told to stop; never for a client
     , connAuthFailures  :: IORef Int64
     -- ^ Packets that have failed authentication, over the whole connection
     , connKeyPackets    :: IORef Int64
@@ -514,6 +516,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     connNormalClose   <- newIORef Nothing
     connCloserOwnsSocket <- newIORef False
     connForkCloser    <- newIORef $ \_ body final -> void $ forkIO $ body `E.finally` final
+    connServerStopping <- newTVarIO retry
     connAuthFailures  <- newIORef 0
     connKeyPackets    <- newIORef 0
     -- Recovery
@@ -741,6 +744,15 @@ isConnectionEnded conn = isJust <$> readTVarIO (connEnd conn)
 --   @since 0.4.0
 waitFinishedSTM :: Connection -> STM a
 waitFinishedSTM conn = readTVar (connEnd conn) >>= maybe retry throwSTM
+
+-- | Returning once the server this connection belongs to is told to stop
+--   ('scInstallShutdownHandler' or 'stop'), to finish what it is doing.
+--   With 'scShutdownGrace', the server waits that long for it before
+--   closing it.  Never returns for a client.
+--
+--   @since 0.4.0
+waitServerStoppingSTM :: Connection -> STM ()
+waitServerStoppingSTM conn = join $ readTVar $ connServerStopping conn
 
 -- | Waiting for the connection to end, without throwing.
 connectionEndedSTM :: Connection -> STM ()

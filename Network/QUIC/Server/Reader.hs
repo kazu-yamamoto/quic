@@ -17,6 +17,9 @@ module Network.QUIC.Server.Reader (
     tokenMgr,
     genStatelessReset,
     stopServerNow,
+    stopServerHard,
+    serverStoppingSTM,
+    serverState,
 
     -- * Accepting
     Accept (..),
@@ -75,7 +78,11 @@ data Dispatch = Dispatch
     -- anyway.
     , stopServerNow :: IO ()
     -- ^ Stopping this server: what the shutdown handler is handed, and
-    -- what a connection's 'stop' reaches it by.
+    -- what a connection's 'stop' reaches it by.  With 'scShutdownGrace',
+    -- this starts draining rather than stopping.
+    , serverState :: TVar ServerState
+    -- ^ Read by the dispatchers, and by the connections through
+    -- 'serverStoppingSTM'.
     , connectionCount :: TVar Int
     -- ^ Connections forked and not yet ended, for 'scMaxConnections'.
     , closerThreads :: T.ThreadManager
@@ -85,8 +92,12 @@ data Dispatch = Dispatch
     -- ^ When the last of the closers forked so far is to have ended.
     }
 
-newDispatch :: ServerConfig -> IO () -> IO Dispatch
-newDispatch ServerConfig{..} stopNow =
+newDispatch :: ServerConfig -> IO Dispatch
+newDispatch ServerConfig{..} = do
+    stvar <- newTVarIO Running
+    let next Running | scShutdownGrace > 0 = Draining
+        next _ = Stopped
+        stopNow = atomically $ modifyTVar' stvar next
     Dispatch
         <$> CT.spawnTokenManager conf
         <*> newIORef emptyConnectionDict
@@ -96,6 +107,7 @@ newDispatch ServerConfig{..} stopNow =
         <*> T.newThreadManager
         <*> T.newThreadManager
         <*> pure stopNow
+        <*> pure stvar
         <*> newTVarIO 0
         <*> T.newThreadManager
         <*> (getTimeMicrosecond >>= newIORef)
@@ -105,6 +117,14 @@ newDispatch ServerConfig{..} stopNow =
             { CT.tokenLifetime = scTicketLifetime
             , CT.threadName = "QUIC token manager"
             }
+
+-- | Stopping this server at once, draining or not.
+stopServerHard :: Dispatch -> IO ()
+stopServerHard Dispatch{..} = atomically $ writeTVar serverState Stopped
+
+-- | Returning once this server is told to stop.
+serverStoppingSTM :: Dispatch -> STM ()
+serverStoppingSTM Dispatch{..} = readTVar serverState >>= STM.check . (/= Running)
 
 clearDispatch :: Dispatch -> IO ()
 clearDispatch d = CT.killTokenManager $ tokenMgr d
@@ -277,7 +297,9 @@ runDispatcher
 runDispatcher d conf stvar forkConn mysock =
     spawnDispatcher d $ dispatcher d conf stvar forkConn mysock
 
-data ServerState = Running | Stopped deriving (Eq, Show)
+-- | 'Draining' keeps the dispatchers reading for the connections there
+--   are, and refuses new ones.
+data ServerState = Running | Draining | Stopped deriving (Eq, Show)
 
 dispatcher
     :: Dispatch
@@ -323,7 +345,7 @@ dispatcher d conf stvar forkConnection mysock = do
 
     stopped = do
         st <- readTVar stvar
-        STM.check $ st /= Running
+        STM.check $ st == Stopped
 
     logAction _msg = return ()
 
@@ -445,7 +467,11 @@ dispatch
                 -- A retransmission of an Initial already accepted.
                 Just q -> writeRecvQ q $ mkReceivedPacket cpkt tim siz lvl
                 Nothing -> do
-                    ok <- reserveConnection d scMaxConnections
+                    draining <- (/= Running) <$> readTVarIO serverState
+                    ok <-
+                        if draining
+                            then return False
+                            else reserveConnection d scMaxConnections
                     if ok
                         then accept myAuthCIDs peerAuthCIDs addrValid key
                         else -- RFC 9000 Sec 5.2.2: "If a server refuses to
