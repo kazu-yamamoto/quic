@@ -160,8 +160,14 @@ waitStopped conf dispatch = do
         st <- readTVar $ serverState dispatch
         check $ st /= Running
         return st
+    -- Draining ends early when the connections are gone, or when told to
+    -- stop again: the dispatchers have then stopped reading.
     when (st == Draining) $ do
-        void $ waitNoConnection dispatch $ scShutdownGrace conf
+        expired <- registerDelay $ scShutdownGrace conf
+        atomically $
+            noConnectionSTM dispatch
+                `orElse` (readTVar (serverState dispatch) >>= check . (== Stopped))
+                `orElse` (readTVar expired >>= check)
         stopServerHard dispatch
 
 -- | Ending the connections the server still has, while the sockets are

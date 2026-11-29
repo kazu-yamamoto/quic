@@ -427,11 +427,11 @@ givingUp Options{..} interrupted = do
                 return $ "deadline" <$ (readTVar expired >>= check)
     return $ deadline `orElse` ("interrupted" <$ (readTVar interrupted >>= check))
 
--- | 'runGivingUp', failing with why it gave up.
+-- | 'runWith', failing with why it gave up.
 runOrGiveUp :: IO (STM String) -> ClientConfig -> (Connection -> IO a) -> IO a
 runOrGiveUp giveUp cc client = do
     g <- giveUp
-    r <- runGivingUp cc client g
+    r <- runWith cc client g
     case r of
         Right x -> return x
         Left why -> do

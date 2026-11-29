@@ -4,7 +4,7 @@
 
 module Network.QUIC.Client.Run (
     run,
-    runGivingUp,
+    runWith,
     migrate,
 ) where
 
@@ -45,7 +45,7 @@ import Network.QUIC.Types
 --   for a peer that missed it, for a few PTO.  Until then the socket stays
 --   open, and 'onCloseCompleted', if called, is called from that thread.
 run :: ClientConfig -> (Connection -> IO a) -> IO a
-run conf client = runWith conf client retry
+run conf client = runRaising conf client retry
 
 -- | 'run', giving up once the 'STM' action succeeds, whether the
 --   connection is still in its handshake or not: it is closed with
@@ -56,12 +56,12 @@ run conf client = runWith conf client retry
 --   done before, and takes as long as the resolver does.
 --
 -- @since 0.4.0
-runGivingUp :: ClientConfig -> (Connection -> IO a) -> STM g -> IO (Either g a)
-runGivingUp conf client giveUp = do
+runWith :: ClientConfig -> (Connection -> IO a) -> STM g -> IO (Either g a)
+runWith conf client giveUp = do
     -- Set only by a give-up which took effect, so that a failure of its
     -- own is not taken for one because the deadline passed meanwhile.
     fired <- newTVarIO False
-    r <- E.try $ runWith conf client $ void giveUp >> writeTVar fired True
+    r <- E.try $ runRaising conf client $ void giveUp >> writeTVar fired True
     case r of
         Right x -> return $ Right x
         -- Whatever the connection ended with, it was given up on.  Not
@@ -74,9 +74,10 @@ runGivingUp conf client giveUp = do
                     if f then (Just <$> giveUp) `orElse` return Nothing else return Nothing
                 maybe (E.throwIO e) (return . Left) mg
 
-runWith :: ClientConfig -> (Connection -> IO a) -> STM () -> IO a
+-- | 'run' giving up once the 'STM' action succeeds, by throwing.
+runRaising :: ClientConfig -> (Connection -> IO a) -> STM () -> IO a
 -- Don't use handleLogUnit here because of a return value.
-runWith conf client giveUp = do
+runRaising conf client giveUp = do
     let resInfo = ccResumption conf
         verInfo = case resumptionSession resInfo of
             []
