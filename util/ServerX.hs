@@ -16,8 +16,7 @@ import Network.QUIC.Internal
 serverHQ :: Connection -> IO ()
 serverHQ conn = connDebugLog conn "Connection terminated" `onE` body
   where
-    body = forever $ do
-        s <- acceptStream conn
+    body = accepting conn $ \s -> do
         consume conn s
         let sid = streamId s
         when (isClientInitiatedBidirectional sid) $ do
@@ -40,28 +39,30 @@ serverH3 conn =
         let bdyblock = taglen 0 html
             hdrbdy = [hdrblock, bdyblock]
         -- The streams' threads end with the connection.
-        T.withThreadManager 1000000 $ \mgr -> loop mgr hdrbdy
-  where
-    loop mgr hdrbdy = do
-        s <- acceptStream conn
-        T.forkManaged mgr "stream" $ quietOnClose $ do
-            consume conn s
-            let sid = streamId s
-            when (isClientInitiatedBidirectional sid) $ do
-                sendStreamMany s hdrbdy
-                closeStream s
-        loop mgr hdrbdy
+        -- Told to stop, the requests accepted are answered first.  The
+        -- peer's control and QPACK streams last as long as the connection.
+        T.withThreadManager 1000000 $ \others ->
+            T.withThreadManager 1000000 $ \reqs -> do
+                accepting conn $ \s ->
+                    if isClientInitiatedBidirectional (streamId s)
+                        then T.forkManaged reqs "request" $ quietOnClose $ do
+                            consume conn s
+                            sendStreamMany s hdrbdy
+                            closeStream s
+                        else T.forkManaged others "stream" $ quietOnClose $ consume conn s
+                T.waitUntilAllGone reqs
 
 serverPF :: Connection -> IO ()
 serverPF conn =
     connDebugLog conn "Connection terminated" `onE` do
-        s <- acceptStream conn
-        let sid = streamId s
-        when (isClientInitiatedBidirectional sid) $ do
-            bs <- recvStream s 8
-            n <- withReadBuffer bs read64
-            loop s n
-            closeStream s
+        es <- acceptStreamWith conn $ waitServerStoppingSTM conn
+        case es of
+            Left () -> return ()
+            Right s -> when (isClientInitiatedBidirectional $ streamId s) $ do
+                bs <- recvStream s 8
+                n <- withReadBuffer bs read64
+                loop s n
+                closeStream s
   where
     bs1024 = BS.replicate 1024 65
     loop _ 0 = return ()
@@ -70,6 +71,17 @@ serverPF conn =
         | otherwise = do
             sendStream s bs1024
             loop s (n - 1024)
+
+-- | Accepting streams until the server is told to stop, which ends the
+--   connection once what was accepted is done.
+accepting :: Connection -> (Stream -> IO ()) -> IO ()
+accepting conn act = loop
+  where
+    loop = do
+        es <- acceptStreamWith conn $ waitServerStoppingSTM conn
+        case es of
+            Left () -> return ()
+            Right s -> act s >> loop
 
 consume :: Connection -> Stream -> IO ()
 consume conn s = loop

@@ -136,6 +136,26 @@ spec = describe "the shutdown handler" $ do
                         told <- T.timeout 5000000 $ waitCatch peer
                         told `shouldSatisfy` wasToldTheServerIsClosing
 
+        -- A second stop used to be waited out to the end of the grace,
+        -- with the dispatchers no longer reading.
+        it "stops at once when told to stop again" $
+            withServerSocket $ \sock -> do
+                (sc, ready, stopVar) <- graceServerConfig 10000000
+                serving <- newEmptyMVar
+                let app _ = putMVar serving () >> forever'
+                withAsync (runWithSockets [sock] sc app) $ \server -> do
+                    takeMVar ready
+                    stopNow <- takeMVar stopVar
+                    withAsync (C.run clientConfig (\_ -> forever')) $ \peer -> do
+                        takeMVar serving
+                        stopNow
+                        threadDelay 200000
+                        stopNow
+                        ended <- T.timeout 3000000 $ wait server
+                        ended `shouldBe` Just ()
+                        told <- T.timeout 5000000 $ waitCatch peer
+                        told `shouldSatisfy` wasToldTheServerIsClosing
+
         it "refuses a new connection meanwhile" $
             withServerSocket $ \sock -> do
                 (sc, ready, stopVar) <- graceServerConfig 3000000

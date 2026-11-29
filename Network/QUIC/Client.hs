@@ -2,7 +2,7 @@
 module Network.QUIC.Client (
     -- * Running a QUIC client
     run,
-    runGivingUp,
+    runWith,
 
     -- * Configration
     ClientConfig,

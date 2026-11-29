@@ -260,7 +260,7 @@ spec = do
                         streamWith clientConn (return ())
                             >>= either (const $ return True) (const $ open (n + 1))
             open 0 `shouldReturn` True
-        it "gives up the handshake with runGivingUp" $
+        it "gives up the handshake with runWith" $
             E.bracket (NS.socket NS.AF_INET NS.Datagram NS.defaultProtocol) NS.close $ \s -> do
                 NS.bind s $ NS.SockAddrInet 0 $ NS.tupleToHostAddress (127, 0, 0, 1)
                 port <- NS.socketPort s
@@ -272,24 +272,24 @@ spec = do
                             }
                 r <-
                     Timeout.timeout 5000000 $
-                        C.runGivingUp ccg (\_ -> return ()) (readTVar late >>= check >> return "late")
+                        C.runWith ccg (\_ -> return ()) (readTVar late >>= check >> return "late")
                 r `shouldBe` Just (Left "late" :: Either String ())
-        it "gives up an established connection with runGivingUp" $
+        it "gives up an established connection with runWith" $
             withSilentServer $ do
                 late <- registerDelay 500000
                 r <-
                     Timeout.timeout 5000000 $
-                        C.runGivingUp
+                        C.runWith
                             testClientConfig
                             (\conn -> waitEstablished conn >> threadDelay 3000000 >> return "done")
                             (readTVar late >>= check >> return "late")
                 r `shouldBe` Just (Left ("late" :: String) :: Either String String)
-        it "returns what is done before it gives up with runGivingUp" $
+        it "returns what is done before it gives up with runWith" $
             withSilentServer $ do
                 late <- registerDelay 3000000
                 r <-
                     Timeout.timeout 5000000 $
-                        C.runGivingUp
+                        C.runWith
                             testClientConfig
                             (\conn -> waitEstablished conn >> return "done")
                             (readTVar late >>= check >> return "late")
@@ -301,7 +301,7 @@ spec = do
                 fired <- newTVarIO False
                 r <-
                     Timeout.timeout 5000000 $
-                        C.runGivingUp
+                        C.runWith
                             testClientConfig
                             ( \conn -> do
                                 waitEstablished conn
@@ -312,12 +312,12 @@ spec = do
                 r `shouldBe` Just (Right "done" :: Either String String)
         -- The server closing with NO_ERROR ended the watcher of the give-up,
         -- and an action at work on something else was waited for anyway.
-        it "gives up an action at work after the server closed with runGivingUp" $
+        it "gives up an action at work after the server closed with runWith" $
             withServerDoing (return ()) $ do
                 late <- registerDelay 500000
                 r <-
                     Timeout.timeout 5000000 $
-                        C.runGivingUp
+                        C.runWith
                             testClientConfig
                             (\conn -> waitEstablished conn >> threadDelay 10000000 >> return "done")
                             (readTVar late >>= check >> return "late")
@@ -632,7 +632,7 @@ spec = do
     describe "a client's own protocol error" $
         it "is told to the server before the application unwinds" $
             withPipe (DropClientPacket []) $ testClientErrorAtOnce cc sc waitS
-    describe "runGivingUp after the client is done" $
+    describe "runWith after the client is done" $
         it "gives up sending what is left to a silent peer" $ do
             silence <- newEmptyMVar
             withPipe (SilenceServer silence) $
@@ -2195,7 +2195,7 @@ testGiveUpFlush cc sc waitS silence =
         late <- registerDelay 1000000
         r <-
             Timeout.timeout 5000000 $
-                C.runGivingUp
+                C.runWith
                     cc
                     ( \conn -> do
                         waitEstablished conn

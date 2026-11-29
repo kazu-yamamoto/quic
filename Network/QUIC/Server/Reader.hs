@@ -9,6 +9,7 @@ module Network.QUIC.Server.Reader (
     liveConnections,
     spawnConnection,
     waitNoConnection,
+    noConnectionSTM,
     releaseConnection,
     spawnDispatcher,
     forkCloserOn,
@@ -178,6 +179,10 @@ releaseConnection Dispatch{..} = atomically $ modifyTVar' connectionCount (subtr
 
 -- | Waiting until no connection is running, for at most this many
 --   microseconds, and answering whether none is.
+-- | Returning once no connection is left.
+noConnectionSTM :: Dispatch -> STM ()
+noConnectionSTM Dispatch{..} = T.isAllGone connectionThreads >>= STM.check
+
 waitNoConnection :: Dispatch -> Int -> IO Bool
 waitNoConnection Dispatch{..} = T.waitUntilAllGoneFor connectionThreads
 
