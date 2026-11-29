@@ -9,5 +9,5 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/haskell-tls/hs-tls.git
-  tag: 3c3170891b4ae520b932273c670a3591b499830f
+  tag: 9be7dee25d5a47a5000979835d251bf1bd45201c
   subdir: tls tls-session-manager
