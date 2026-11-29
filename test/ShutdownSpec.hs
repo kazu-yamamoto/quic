@@ -189,7 +189,7 @@ clientConfig :: ClientConfig
 clientConfig = testClientConfig{ccPortName = show serverPort}
 
 -- | A server that says when it is ready and hands out the action that stops
---   it.
+--   it, with no grace: it closes its connections at once.
 shutdownServerConfig :: IO (ServerConfig, MVar (), MVar (IO ()))
 shutdownServerConfig = do
     sc0 <- makeTestServerConfig
@@ -199,5 +199,6 @@ shutdownServerConfig = do
             sc0
                 { scHooks = (scHooks sc0){onServerReady = putMVar ready ()}
                 , scInstallShutdownHandler = putMVar stopVar
+                , scShutdownGrace = 0
                 }
     return (sc, ready, stopVar)

@@ -226,7 +226,8 @@ data ServerConfig = ServerConfig
     -- ^ How long, in microseconds, a server told to stop waits for its
     --   connections to end by themselves before closing them.  Meanwhile
     --   new connections are refused, and 'waitServerStoppingSTM' tells
-    --   each connection.  0 or less, the default, closes them at once.
+    --   each connection.  The default is 5 sec; 0 or less closes them at
+    --   once.
     --
     --   @since 0.4.0
     , scInstallShutdownHandler :: IO () -> IO ()
@@ -269,6 +270,6 @@ defaultServerConfig =
         , scDebugLog = Nothing
         , scTicketLifetime = 7200
         , scCloseReason = (ApplicationProtocolError 0, "server is closing")
-        , scShutdownGrace = 0
+        , scShutdownGrace = 5000000
         , scInstallShutdownHandler = \_ -> return ()
         }
