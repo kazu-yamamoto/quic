@@ -22,6 +22,7 @@ module Network.QUIC.Server (
     scCredentials,
     scSessionManager,
     scCloseReason,
+    scShutdownGrace,
     scInstallShutdownHandler,
 
     -- * Certificate
