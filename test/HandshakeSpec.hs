@@ -113,6 +113,16 @@ spec = do
                     mres `shouldBe` Just res
                     maybe (E.throwIO $ userError "not decoded") return mres
             testHandshake2With through cc sc waitS (FullHandshake, RTT0) True
+        -- tls cannot encode an SNI longer than 65535 octets.
+        it "leaves out of ResumptionInfo a session tls cannot encode" $ do
+            let cc = testClientConfig
+                sc = sc0{scUse0RTT = True}
+                through res = do
+                    let longSNI (sid, sd) = (sid, sd{TLS.sessionClientSNI = Just $ replicate 70000 'a'})
+                        res' = res{resumptionSession = map longSNI (resumptionSession res) ++ resumptionSession res}
+                    decodeResumptionInfo (encodeResumptionInfo res') `shouldBe` Just res
+                    return res
+            testHandshake2With through cc sc waitS (FullHandshake, RTT0) True
         it "keeps 0-RTT within the limits the previous connection gave" $ do
             let cc = testClientConfig
                 sc =

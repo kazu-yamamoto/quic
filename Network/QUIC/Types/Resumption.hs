@@ -31,7 +31,8 @@ data ResumptionInfo = ResumptionInfo
 
 -- | Encoding 'ResumptionInfo', e.g. to store it.  The format starts with
 --   its own version, and each 'SessionData' is in tls's own format
---   ('encodeSessionData').
+--   ('encodeSessionData').  A session tls cannot encode is left out: the
+--   next connection then just does not resume with it.
 --
 -- @since 0.4.0
 encodeResumptionInfo :: ResumptionInfo -> ByteString
@@ -39,8 +40,8 @@ encodeResumptionInfo ResumptionInfo{..} =
     runBuilder $
         word8 resumptionFormat
             <> word32BE ver
-            <> word32BE (fromIntegral $ length resumptionSession)
-            <> foldMap session resumptionSession
+            <> word32BE (fromIntegral $ length sessions)
+            <> mconcat sessions
             <> opaque32 resumptionToken
             <> word8 (if resumptionRetry then 1 else 0)
             <> foldMap
@@ -56,7 +57,8 @@ encodeResumptionInfo ResumptionInfo{..} =
                 ]
   where
     Version ver = resumptionVersion
-    session (sid, sd) = opaque32 sid <> opaque32 (encodeSessionData sd)
+    sessions = mapMaybe session resumptionSession
+    session (sid, sd) = (\bs -> opaque32 sid <> opaque32 bs) <$> encodeSessionData sd
 
 -- | Decoding what 'encodeResumptionInfo' made.  'Nothing' for anything
 --   else, including the format of another release which this one cannot
