@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
@@ -20,9 +19,6 @@ import Network.TLS.QUIC
 import System.Console.GetOpt
 import System.Environment
 import System.Exit
-#ifndef mingw32_HOST_OS
-import System.Posix.Signals (Handler (..), installHandler, sigINT)
-#endif
 import Text.Printf
 
 import ClientX
@@ -30,6 +26,7 @@ import Common
 import Network.QUIC
 import Network.QUIC.Client
 import Network.QUIC.Internal hiding (RTT0)
+import Signal
 
 data Options = Options
     { optDebugLog :: Bool
@@ -50,7 +47,7 @@ data Options = Options
     , optPerformance :: Word64
     , optNumOfReqs :: Int
     , optSockConnected :: Bool
-    , optWait :: Int
+    , optTimeout :: Int
     }
     deriving (Show)
 
@@ -75,145 +72,139 @@ defaultOptions =
         , optPerformance = 0
         , optNumOfReqs = 1
         , optSockConnected = False
-        , optWait = 30
+        , optTimeout = 30
         }
 
 usage :: String
 usage = "Usage: quic-client [OPTION] addr port [path]"
 
-options :: [OptDescr (Options -> Options)]
+options :: [OptDescr (Opt Options)]
 options =
     [ Option
         ['d']
         ["debug"]
-        (NoArg (\o -> o{optDebugLog = True}))
+        (NoArg (\o -> Right o{optDebugLog = True}))
         "print debug info"
     , Option
         ['v']
         ["show-content"]
-        (NoArg (\o -> o{optShow = True}))
+        (NoArg (\o -> Right o{optShow = True}))
         "print downloaded content"
     , Option
         ['q']
         ["qlog-dir"]
-        (ReqArg (\dir o -> o{optQLogDir = Just dir}) "<dir>")
+        (ReqArg (\dir o -> Right o{optQLogDir = Just dir}) "<dir>")
         "directory to store qlog"
     , Option
         ['l']
         ["key-log-file"]
-        (ReqArg (\file o -> o{optKeyLogFile = Just file}) "<file>")
+        (ReqArg (\file o -> Right o{optKeyLogFile = Just file}) "<file>")
         "a file to store negotiated secrets"
     , Option
         ['g']
         ["groups"]
-        (ReqArg (\gs o -> o{optGroups = Just gs}) "<groups>")
+        (ReqArg (\gs o -> Right o{optGroups = Just gs}) "<groups>")
         "specify groups"
     , Option
         ['e']
         ["validate"]
-        (NoArg (\o -> o{optValidate = True}))
+        (NoArg (\o -> Right o{optValidate = True}))
         "validate server's certificate"
     , Option
         ['9']
         ["hq"]
-        (NoArg (\o -> o{optHQ = True}))
+        (NoArg (\o -> Right o{optHQ = True}))
         "prefer hq (HTTP/0.9)"
     , Option
         ['s']
         ["packet-size"]
-        (ReqArg (\n o -> o{optPacketSize = Just (read n)}) "<size>")
+        (ReqArg (numArg "packet size" $ \n o -> o{optPacketSize = Just n}) "<size>")
         "specify QUIC packet size (UDP payload size)"
     , Option
         ['i']
         ["interactive"]
-        (NoArg (\o -> o{optInteractive = True}))
+        (NoArg (\o -> Right o{optInteractive = True}))
         "enter interactive mode"
     , Option
         ['V']
         ["vernego"]
-        (NoArg (\o -> o{optVerNego = True}))
+        (NoArg (\o -> Right o{optVerNego = True}))
         "try version negotiation"
     , Option
         ['R']
         ["resumption"]
-        (NoArg (\o -> o{optResumption = True}))
+        (NoArg (\o -> Right o{optResumption = True}))
         "try session resumption"
     , Option
         ['Z']
         ["0rtt"]
-        (NoArg (\o -> o{opt0RTT = True}))
+        (NoArg (\o -> Right o{opt0RTT = True}))
         "try sending early data"
     , Option
         ['S']
         ["stateless-retry"]
-        (NoArg (\o -> o{optRetry = True}))
+        (NoArg (\o -> Right o{optRetry = True}))
         "check stateless retry"
     , Option
         ['Q']
         ["quantum"]
-        (NoArg (\o -> o{optQuantum = True}))
+        (NoArg (\o -> Right o{optQuantum = True}))
         "try sending large Initials"
     , Option
         ['M']
         ["change-server-cid"]
-        (NoArg (\o -> o{optMigration = Just ChangeServerCID}))
+        (NoArg (\o -> Right o{optMigration = Just ChangeServerCID}))
         "use a new server CID"
     , Option
         ['N']
         ["change-client-cid"]
-        (NoArg (\o -> o{optMigration = Just ChangeClientCID}))
+        (NoArg (\o -> Right o{optMigration = Just ChangeClientCID}))
         "use a new client CID"
     , Option
         ['B']
         ["nat-rebinding"]
-        (NoArg (\o -> o{optMigration = Just NATRebinding}))
+        (NoArg (\o -> Right o{optMigration = Just NATRebinding}))
         "use a new client port"
     , Option
         ['A']
         ["address-mobility"]
-        (NoArg (\o -> o{optMigration = Just ActiveMigration}))
+        (NoArg (\o -> Right o{optMigration = Just ActiveMigration}))
         "use a new client address and a new server CID"
     , Option
         ['t']
         ["performance"]
-        (ReqArg (\n o -> o{optPerformance = read n}) "<size>")
+        (ReqArg (numArg "size" $ \n o -> o{optPerformance = n}) "<size>")
         "measure performance"
     , Option
         ['n']
         ["number-of-requests"]
-        (ReqArg (\n o -> o{optNumOfReqs = read n}) "<n>")
+        (ReqArg (numArg "number of requests" $ \n o -> o{optNumOfReqs = n}) "<n>")
         "specify the number of requests"
     , Option
         ['m']
         ["use-connected-socket"]
-        (NoArg (\o -> o{optSockConnected = True}))
+        (NoArg (\o -> Right o{optSockConnected = True}))
         "use connected sockets instead of unconnected sockets"
     , Option
-        ['w']
-        ["wait"]
-        (ReqArg (\n o -> o{optWait = read n}) "<secs>")
-        "give up a connection after this (0: never, default: 30)"
+        ['T']
+        ["timeout"]
+        (ReqArg (numArg "timeout" $ \n o -> o{optTimeout = n}) "<sec>")
+        "give up a connection after this (0: never, default: 30; not with -i)"
     ]
 
 showUsageAndExit :: String -> IO a
-showUsageAndExit msg = do
-    putStrLn msg
-    putStrLn $ usageInfo usage options
-    exitFailure
+showUsageAndExit = exitUsage usage options
 
 clientOpts :: [String] -> IO (Options, [String])
-clientOpts argv =
-    case getOpt Permute options argv of
-        (o, n, []) -> return (foldl (flip id) defaultOptions o, n)
-        (_, _, errs) -> showUsageAndExit $ concat errs
+clientOpts = parseOpts usage options defaultOptions
 
 main :: IO ()
 main = do
     args <- getArgs
     (opts@Options{..}, ips) <- clientOpts args
     (host, port, paths) <- case ips of
-        [] -> showUsageAndExit usage
-        _ : [] -> showUsageAndExit usage
+        [] -> showUsageAndExit ""
+        _ : [] -> showUsageAndExit ""
         h : p : [] -> return (h, p, ["/"])
         h : p : ps -> return (h, p, C8.pack <$> ps)
     -- Filled by each connection's closer, never blocking it: with -R or
@@ -281,7 +272,7 @@ main = do
     runClient (givingUp opts interrupted) cc opts misc paths
 
 runClient
-    :: IO (STM String) -> ClientConfig -> Options -> Misc -> [ByteString] -> IO ()
+    :: IO (STM GivenUp) -> ClientConfig -> Options -> Misc -> [ByteString] -> IO ()
 runClient giveUp cc opts@Options{..} misc@Misc{..} paths = do
     miscDebug "------------------------"
     (info1, info2, res, mig, client') <- runOrGiveUp giveUp cc $ \conn -> do
@@ -393,7 +384,7 @@ runClient giveUp cc opts@Options{..} misc@Misc{..} paths = do
                 exitSuccess
 
 runClient2
-    :: IO (STM String)
+    :: IO (STM GivenUp)
     -> ClientConfig
     -> Options
     -> Misc
@@ -417,35 +408,32 @@ runClient2 giveUp cc Options{..} misc@Misc{..} paths res client = do
 
 -- | What a connection gives up on: its deadline, made as it starts, unless
 --   it is interactive or has none, and an interrupt.
-givingUp :: Options -> TVar Bool -> IO (STM String)
+givingUp :: Options -> TVar Bool -> IO (STM GivenUp)
 givingUp Options{..} interrupted = do
     deadline <-
-        if optInteractive || optWait <= 0
+        if optInteractive || optTimeout <= 0
             then return STM.retry
             else do
-                expired <- registerDelay $ optWait * 1000000
-                return $ "deadline" <$ (readTVar expired >>= check)
-    return $ deadline `orElse` ("interrupted" <$ (readTVar interrupted >>= check))
+                expired <- registerDelay $ secondsToMicro optTimeout
+                return $ TimedOut <$ (readTVar expired >>= check)
+    return $ deadline `orElse` (Interrupted <$ (readTVar interrupted >>= check))
+
+-- | Why a connection was given up on.
+data GivenUp = TimedOut | Interrupted deriving (Show)
 
 -- | 'runWith', failing with why it gave up.
-runOrGiveUp :: IO (STM String) -> ClientConfig -> (Connection -> IO a) -> IO a
+--   The exit code is 124 for a timeout and 130 for an interrupt.
+runOrGiveUp :: IO (STM GivenUp) -> ClientConfig -> (Connection -> IO a) -> IO a
 runOrGiveUp giveUp cc client = do
     g <- giveUp
     r <- runWith cc client g
     case r of
         Right x -> return x
         Left why -> do
-            putStrLn $ "Given up: " ++ why
-            exitFailure
-
--- | Telling of SIGINT rather than being killed by it.  On Windows, Ctrl-C
---   interrupts the client instead.
-onInterrupt :: IO () -> IO ()
-#ifndef mingw32_HOST_OS
-onInterrupt act = void $ installHandler sigINT (Catch act) Nothing
-#else
-onInterrupt _ = return ()
-#endif
+            putStrLn $ "Given up: " ++ show why
+            exitWith $ ExitFailure $ case why of
+                TimedOut -> 124
+                Interrupted -> 130
 
 printThroughput :: UnixTime -> UnixTime -> ConnectionStats -> IO ()
 printThroughput t1 t2 stats =

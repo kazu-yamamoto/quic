@@ -1,5 +1,4 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TupleSections #-}
@@ -7,19 +6,15 @@
 module Main where
 
 import qualified Control.Exception as E
-import Control.Monad
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Control.Monad (when)
 import qualified Data.List as L
 import Network.TLS (Credentials (..), credentialLoadX509)
 import qualified Network.TLS.SessionManager as SM
 import System.Console.GetOpt
 import System.Environment (getArgs)
-import System.Exit
 import System.IO
-#ifndef mingw32_HOST_OS
-import System.Posix.Signals (Handler (..), installHandler, sigINT, sigTERM)
-#endif
 import Text.Read (readMaybe)
 
 import Common
@@ -27,13 +22,15 @@ import Network.QUIC
 import Network.QUIC.Internal
 import Network.QUIC.Server
 import ServerX
+import Signal
 
 data Options = Options
     { optDebugLogDir :: Maybe FilePath
     , optQLogDir :: Maybe FilePath
     , optKeyLogFile :: Maybe FilePath
     , optGroups :: Maybe String
-    , optTimeout :: Maybe Int
+    , optIdleTimeout :: Int
+    , optGrace :: Int
     , optCertFile :: FilePath
     , optKeyFile :: FilePath
     , optRetry :: Bool
@@ -47,70 +44,70 @@ defaultOptions =
         , optQLogDir = Nothing
         , optKeyLogFile = Nothing
         , optGroups = Nothing
-        , optTimeout = Nothing
+        , optIdleTimeout = 30
+        , optGrace = 30
         , optCertFile = "servercert.pem"
         , optKeyFile = "serverkey.pem"
         , optRetry = False
         }
 
-options :: [OptDescr (Options -> Options)]
+options :: [OptDescr (Opt Options)]
 options =
     [ Option
         ['d']
         ["debug-log-dir"]
-        (ReqArg (\dir o -> o{optDebugLogDir = Just dir}) "<dir>")
+        (ReqArg (\dir o -> Right o{optDebugLogDir = Just dir}) "<dir>")
         "directory to store a debug file"
     , Option
         ['q']
         ["qlog-dir"]
-        (ReqArg (\dir o -> o{optQLogDir = Just dir}) "<dir>")
+        (ReqArg (\dir o -> Right o{optQLogDir = Just dir}) "<dir>")
         "directory to store qlog"
     , Option
         ['l']
         ["key-log-file"]
-        (ReqArg (\file o -> o{optKeyLogFile = Just file}) "<file>")
+        (ReqArg (\file o -> Right o{optKeyLogFile = Just file}) "<file>")
         "a file to store negotiated secrets"
     , Option
         ['g']
         ["groups"]
-        (ReqArg (\gs o -> o{optGroups = Just gs}) "<groups>")
+        (ReqArg (\gs o -> Right o{optGroups = Just gs}) "<groups>")
         "groups for key exchange"
     , Option
         ['c']
         ["cert"]
-        (ReqArg (\fl o -> o{optCertFile = fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optCertFile = fl}) "<file>")
         "certificate file"
     , Option
         ['k']
         ["key"]
-        (ReqArg (\fl o -> o{optKeyFile = fl}) "<file>")
+        (ReqArg (\fl o -> Right o{optKeyFile = fl}) "<file>")
         "key file"
     , Option
         ['S']
         ["retry"]
-        (NoArg (\o -> o{optRetry = True}))
+        (NoArg (\o -> Right o{optRetry = True}))
         "require stateless retry"
     , Option
-        ['o']
-        ["timeout"]
-        (ReqArg (\tim o -> o{optTimeout = Just (read tim)}) "<timeout>")
-        "RX timeout in seconds"
+        ['I']
+        ["idle-timeout"]
+        (ReqArg (numArg "idle timeout" $ \n o -> o{optIdleTimeout = n}) "<sec>")
+        "idle timeout (0: none, default: 30)"
+    , Option
+        ['G']
+        ["grace"]
+        (ReqArg (numArg "grace" $ \n o -> o{optGrace = n}) "<sec>")
+        "grace to drain when stopped (0: close at once, default: 30)"
     ]
 
 usage :: String
 usage = "Usage: quic-server [OPTION] addr [addrs] port"
 
 showUsageAndExit :: String -> IO a
-showUsageAndExit msg = do
-    putStrLn msg
-    putStrLn $ usageInfo usage options
-    exitFailure
+showUsageAndExit = exitUsage usage options
 
 serverOpts :: [String] -> IO (Options, [String])
-serverOpts argv =
-    case getOpt Permute options argv of
-        (o, n, []) -> return (foldl (flip id) defaultOptions o, n)
-        (_, _, errs) -> showUsageAndExit $ concat errs
+serverOpts = parseOpts usage options defaultOptions
 
 chooseALPN :: Version -> [ByteString] -> IO ByteString
 chooseALPN _ protos
@@ -155,12 +152,15 @@ main = do
                 , scGroups = getGroups (scGroups sc0) optGroups
                 , scQLog = optQLogDir
                 , scCredentials = Credentials [cred]
-                , scInstallShutdownHandler = onSignals
+                , scParameters =
+                    (scParameters sc0)
+                        { maxIdleTimeout = Milliseconds $ fromIntegral optIdleTimeout * 1000
+                        }
+                , scShutdownGrace = secondsToMicro optGrace
+                , scInstallShutdownHandler = onInterrupt
                 }
+    -- Stopped by a signal, it drains and returns: a normal end.
     run sc $ \conn -> do
-        case optTimeout of
-            Just t -> setMinIdleTimeout conn $ Microseconds $ fromIntegral t * 1000000
-            Nothing -> return ()
         info <- getConnectionInfo conn
         let server = case alpn info of
                 Just proto
@@ -168,13 +168,3 @@ main = do
                     | "hq" `BS.isPrefixOf` proto -> serverHQ
                 _ -> serverH3
         server conn
-
--- | Stopping the server on SIGINT or SIGTERM, which closes its connections
---   and lets 'run' return.  On Windows, Ctrl-C interrupts 'run' instead.
-onSignals :: IO () -> IO ()
-#ifndef mingw32_HOST_OS
-onSignals stopIt =
-    forM_ [sigINT, sigTERM] $ \sig -> installHandler sig (CatchOnce stopIt) Nothing
-#else
-onSignals _ = return ()
-#endif

@@ -11,6 +11,7 @@ module ClientX (
 
 import Control.Concurrent
 import Control.Concurrent.Async
+import Control.Concurrent.STM
 import qualified Control.Exception as E
 import Control.Monad
 import qualified Data.ByteString as BS
@@ -138,14 +139,12 @@ console paths client conn = do
     putStrLn "A -- address mobility"
     loop
   where
-    -- The end of the input ends the console; anything else is thrown.
+    -- The end of the input or of the connection ends the console.
     loop = do
         hSetBuffering stdout NoBuffering
         putStr "> "
         hSetBuffering stdout LineBuffering
-        ml <-
-            (Just <$> getLine) `E.catch` \e ->
-                if isEOFError e then return Nothing else E.throwIO e
+        ml <- readLineOrEnd conn
         case ml of
             Nothing -> return ()
             Just l -> command l
@@ -175,3 +174,21 @@ console paths client conn = do
             _ -> do
                 putStrLn "No such command"
                 loop
+
+-- | A line from the console, or 'Nothing' at the end of the input or once
+--   the connection is over.  The line is read in a thread of its own,
+--   left blocked then: a read cannot be cancelled on every platform.
+readLineOrEnd :: Connection -> IO (Maybe String)
+readLineOrEnd conn = do
+    var <- newEmptyTMVarIO
+    _ <- forkIO $ do
+        ml <-
+            (Just <$> getLine) `E.catch` \e ->
+                if isEOFError e then return Nothing else E.throwIO e
+        atomically $ putTMVar var ml
+    r <- E.try $ atomically $ takeTMVar var `orElse` QUIC.waitFinishedSTM conn
+    case r of
+        Right ml -> return ml
+        Left e -> do
+            putStrLn $ "Connection ended: " ++ show (e :: QUIC.QUICException)
+            return Nothing
