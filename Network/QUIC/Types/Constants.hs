@@ -53,6 +53,10 @@ defaultMaxStreamsUni = 10
 idleTimeout :: Milliseconds
 idleTimeout = Milliseconds 30000
 
+-- | How long a server gives a handshake, whatever the peer sends meanwhile.
+handshakeTimeout :: Milliseconds
+handshakeTimeout = Milliseconds 10000
+
 ----------------------------------------------------------------
 
 -- | How much out-of-order CRYPTO data one encryption level will hold.

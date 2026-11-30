@@ -3,13 +3,16 @@
 
 module Network.QUIC.Receiver (
     receiver,
+    receiverWith,
     processFrame,
     processReceivedPacket,
     processReceivedPacketHandshake,
 ) where
 
 import Control.Concurrent.STM (
+    TVar,
     atomically,
+    newTVarIO,
     orElse,
     readTVar,
     readTVarIO,
@@ -41,22 +44,36 @@ import Network.QUIC.Types as QUIC
 
 receiver :: Connection -> IO ()
 receiver conn = do
+    -- A server's handshake has 'handshakeTimeout', however busy the peer.
+    hsExpired <-
+        if isServer conn
+            then let Microseconds us = milliToMicro handshakeTimeout in registerDelay us
+            else newTVarIO False
+    receiverWith conn hsExpired
+
+-- | 'receiver' whose handshake times out once the variable is 'True'.
+receiverWith :: Connection -> TVar Bool -> IO ()
+receiverWith conn hsExpired = do
     active <- getTimeMicrosecond >>= newIORef
     sendCounted <- newIORef False
-    receiver' conn active sendCounted
+    receiver' conn active sendCounted hsExpired
 
-receiver' :: Connection -> IORef TimeMicrosecond -> IORef Bool -> IO ()
-receiver' conn active sendCounted = handleLogT logAction body
+receiver'
+    :: Connection -> IORef TimeMicrosecond -> IORef Bool -> TVar Bool -> IO ()
+receiver' conn active sendCounted hsExpired = handleLogT logAction body
   where
     body = loopHandshake
     -- 'Nothing' once another thread has ended the connection.
-    recvTimeout = do
+    recvTimeout inHandshake = do
         -- The spec says that CC is not sent when timeout.
         -- But we intentionally sends CC when timeout.
         -- Waited for beside the packet rather than thrown at the wait.
         mito <- getIdleTimeout conn
-        got <- waitIdle mito
+        got <- waitIdle inHandshake mito
         case got of
+            HandshakeExpired -> do
+                qlogDebug conn $ Debug "handshake timeout"
+                E.throwIO $ ConnectionIsTimeout "Server handshake"
             Expired -> do
                 st <- getConnectionState conn
                 let msg0
@@ -68,6 +85,15 @@ receiver' conn active sendCounted = handleLogT logAction body
             Got x -> return $ Just x
             _ -> return Nothing
     ended = Ended <$ connectionEndedSTM conn
+    -- Not once the handshake is over: this loop learns that only from the
+    -- next packet, which an idle peer may not send.
+    handshakeOver inHandshake
+        | inHandshake = do
+            readTVar hsExpired >>= STM.check
+            st <- readTVar $ connectionState $ connState conn
+            STM.check $ st < Established
+            return HandshakeExpired
+        | otherwise = retry
     -- RFC 9000 Sec 10.1: the timer restarts on a packet received and
     -- processed successfully, and on the first ack-eliciting packet sent
     -- after that.  A packet that does not decrypt restarts nothing.
@@ -75,8 +101,10 @@ receiver' conn active sendCounted = handleLogT logAction body
         getTimeMicrosecond >>= writeIORef active
         writeIORef sendCounted False
         atomically $ writeTVar (connAckElicitingSent conn) False
-    waitIdle Nothing = atomically $ ended `orElse` (Got <$> connRecv conn)
-    waitIdle mito@(Just us) = do
+    waitIdle inHandshake Nothing =
+        atomically $
+            ended `orElse` (Got <$> connRecv conn) `orElse` handshakeOver inHandshake
+    waitIdle inHandshake mito@(Just us) = do
         sent <- readTVarIO $ connAckElicitingSent conn
         counted <- readIORef sendCounted
         when (sent && not counted) $ do
@@ -92,12 +120,13 @@ receiver' conn active sendCounted = handleLogT logAction body
                 ended
                     `orElse` (Got <$> connRecv conn)
                     `orElse` (Restarted <$ restarted)
+                    `orElse` handshakeOver inHandshake
                     `orElse` (Expired <$ (readTVar expired >>= STM.check))
         case r of
-            Restarted -> waitIdle mito
+            Restarted -> waitIdle inHandshake mito
             _ -> return r
     loopHandshake = do
-        mrpkt <- recvTimeout
+        mrpkt <- recvTimeout True
         -- Not 'forM_', which would leave each loop a frame to return to.
         case mrpkt of
             Nothing -> return ()
@@ -106,7 +135,7 @@ receiver' conn active sendCounted = handleLogT logAction body
                 established <- isConnectionEstablished conn
                 if established then loopEstablished else loopHandshake
     loopEstablished = do
-        mrpkt <- recvTimeout
+        mrpkt <- recvTimeout False
         case mrpkt of
             Nothing -> return ()
             Just rpkt -> do
@@ -146,7 +175,7 @@ receiver' conn active sendCounted = handleLogT logAction body
                 loopEstablished
     logAction msg = connDebugLog conn ("debug: receiver: " <> msg)
 
-data Got = Got ReceivedPacket | Restarted | Expired | Ended
+data Got = Got ReceivedPacket | Restarted | Expired | HandshakeExpired | Ended
 
 processReceivedPacketHandshake :: Connection -> ReceivedPacket -> IO ()
 processReceivedPacketHandshake conn = void . processReceivedPacketHandshake'' conn
