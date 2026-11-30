@@ -2,7 +2,10 @@
 
 module PacketSpec where
 
-import Control.Monad (forM_, replicateM, replicateM_)
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (withAsync)
+import qualified Control.Exception as E
+import Control.Monad (forM_, forever, replicateM, replicateM_)
 import Data.Bits (shiftR, xor, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
@@ -10,6 +13,7 @@ import qualified Data.ByteString.Internal as BS
 import Data.IORef
 import Data.Tuple (swap)
 import Foreign.Ptr (plusPtr)
+import qualified System.Timeout as Timeout
 import Test.Hspec
 
 import Control.Concurrent.STM
@@ -79,6 +83,39 @@ spec = do
             replicateM_ maxPendingPackets $ putOffCrypto serverConn RTT1Level rpkt
             setEncryptionLevel serverConn RTT1Level
             putOffCrypto serverConn RTT1Level rpkt `shouldReturn` True
+    -- RFC 9000 Sec 10.1: the idle timer restarts on a packet received and
+    -- processed successfully.
+    describe "the idle timer" $ do
+        it "is restarted by the first ack-eliciting packet sent" $ do
+            (_, serverConn) <- makeConnections serverConf Version1
+            writeIORef (minIdleTimeout serverConn) 1000
+            Just (Microseconds us) <- getIdleTimeout serverConn
+            t0 <- getTimeMicrosecond
+            let sendHalfway = do
+                    threadDelay (us `div` 2)
+                    atomically $ writeTVar (connAckElicitingSent serverConn) True
+            r <- withAsync sendHalfway $ \_ ->
+                Timeout.timeout (3 * us) (E.try (receiver serverConn) :: IO (Either QUICException ()))
+            Microseconds spent <- getElapsedTimeMicrosecond t0
+            either (const True) (const False) <$> r `shouldBe` Just True
+            spent `shouldSatisfy` (>= us + us `div` 2)
+        it "is not restarted by packets that do not decrypt" $ do
+            (clientConn, serverConn) <- makeConnections serverConf Version1
+            let hdr = Initial Version1 clientChosenCID (toCID "") ""
+            bin <- packetFrom clientConn hdr True
+            (PacketIC cpkt lvl _, _) <- decodePacket bin True
+            -- Three times the PTO.
+            writeIORef (minIdleTimeout serverConn) 1000
+            Just (Microseconds us) <- getIdleTimeout serverConn
+            let feed = forever $ do
+                    tim <- getTimeMicrosecond
+                    writeRecvQ (connRecvQ serverConn) $
+                        mkReceivedPacket cpkt tim (BS.length bin) lvl
+                    threadDelay 50000
+            r <- withAsync feed $ \_ -> Timeout.timeout (2 * us) $ E.try (receiver serverConn)
+            let timedOut (Just (Left (ConnectionIsTimeout _))) = True
+                timedOut _ = False
+            r `shouldSatisfy` timedOut
     -- RFC 9000 Sec 12.3: a packet processed already is discarded.
     describe "a duplicated packet" $ do
         it "is processed once" $ do
@@ -348,7 +385,7 @@ makeConnections conf v = do
             q
             dq
             (\_ _ -> return ())
-            (return undefined)
+            (readRecvQSTM q)
             genSRT
     initializeCoder serverConn InitialLevel $ initialSecrets ver serverCID
     ----
