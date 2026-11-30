@@ -86,3 +86,10 @@ maxReassFragments = 1024
 --   microseconds.
 recvRetryDelay :: Int
 recvRetryDelay = 1000
+
+-- | How many packets one encryption level keeps until its keys are there.
+--
+-- Reordering around a key change brings a few; a full initial congestion
+-- window of 0-RTT is about a dozen.
+maxPendingPackets :: Int
+maxPendingPackets = 32
