@@ -71,7 +71,7 @@ defaultCiphers =
 
 ----------------------------------------------------------------
 
--- | Client configuration.
+-- | Client configuration.  Durations here are in microseconds.
 data ClientConfig = ClientConfig
     { ccVersion :: Version
     -- ^ The version to start with.
@@ -173,7 +173,8 @@ defaultClientConfig =
 
 ----------------------------------------------------------------
 
--- | Server configuration.
+-- | Server configuration.  Durations here are in microseconds, except
+--   'scTicketLifetime', which is in seconds.
 data ServerConfig = ServerConfig
     { scVersions :: [Version]
     -- ^ Fully-Deployed Versions in the preferred order.
