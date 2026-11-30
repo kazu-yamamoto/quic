@@ -143,6 +143,9 @@ spec = do
     -- DATAGRAMs were put in one packet however large: the sender died with
     -- BufferOverrun.
     describe "DATAGRAMs" $ do
+        it "are given up on once the action succeeds" $
+            withDatagramServer sc0 $ \_ conn ->
+                recvDatagramWith conn (return ()) `shouldReturn` Left ()
         it "all arrive when sent back to back" $
             withDatagramServer sc0 $ \got conn -> do
                 replicateM_ 10 $ sendDatagram conn (BS.replicate 1000 0x41)

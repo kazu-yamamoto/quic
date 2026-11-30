@@ -79,3 +79,10 @@ cryptoBufferSize = 65536
 -- far above anything real and still a bound.
 maxReassFragments :: Int
 maxReassFragments = 1024
+
+----------------------------------------------------------------
+
+-- | How long a reader waits before receiving again after an error, in
+--   microseconds.
+recvRetryDelay :: Int
+recvRetryDelay = 1000

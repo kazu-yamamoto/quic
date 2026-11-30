@@ -144,7 +144,7 @@ runWithSockets ssas conf server = do
 -- there; 'run' then ends the connections and returns, and the sockets are
 -- the caller's to close.  Which matters beyond being tidy: waking a thread
 -- out of a wait by closing the file descriptor under it is what
--- 'closeFdWith' is for, and the IO manager that provides it is not the only
+-- @closeFdWith@ is for, and the IO manager that provides it is not the only
 -- one there will be.
 installShutdownHandler :: ServerConfig -> IO () -> IO ()
 installShutdownHandler = scInstallShutdownHandler
@@ -451,7 +451,9 @@ afterHandshakeServer ServerConfig{..} conn = handleLogT logAction $ do
   where
     logAction msg = connDebugLog conn $ "afterHandshakeServer: " <> msg
 
--- | Stopping the base thread of the server.
+-- | Stopping the server this connection belongs to, as the action given to
+--   'scInstallShutdownHandler' does: with 'scShutdownGrace', its
+--   connections are given that long to end first.
 stop :: Connection -> IO ()
 stop conn = do
     action <- getStopServer conn

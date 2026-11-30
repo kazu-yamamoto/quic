@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TupleSections #-}
 
@@ -92,10 +91,14 @@ data ClientConfig = ClientConfig
     , ccTlsHooks :: ClientHooks
     , ccUse0RTT :: Bool
     -- ^ Use 0-RTT on the 2nd connection if possible.
-    , ccMaxDatagramFrameSize :: Int
-    -- client original
     --
     -- Default: 'False'
+    , ccMaxDatagramFrameSize :: Int
+    -- ^ The largest DATAGRAM frame this end receives (RFC 9221).  0 does
+    -- not support DATAGRAM frames.
+    --
+    -- Default: 0
+    -- client original
     , ccServerName :: HostName
     -- ^ Used to create a socket and SNI for TLS.
     , ccPortName :: ServiceName
@@ -121,7 +124,7 @@ data ClientConfig = ClientConfig
     --
     -- Default: 'False'
     , ccWatchDog :: Bool
-    -- ^ If 'True', a watch dog thread is spawned and 'migrate' is
+    -- ^ If 'True', a watch dog thread is spawned and 'Network.QUIC.Client.migrate' is
     -- called when network events are observed.
     --
     -- Default: 'False'
@@ -142,11 +145,7 @@ defaultClientConfig =
         , ccCiphers = defaultCiphers
         , ccGroups = supportedGroups defaultSupported
         , ccParameters = defaultParameters
-#if MIN_VERSION_tls(2,1,10)
         , ccKeyLog = defaultKeyLogger
-#else
-        , ccKeyLog = \ ~_ -> return ()
-#endif
         , ccQLog = Nothing
         , ccCredentials = mempty
         , ccHooks = defaultHooks
@@ -190,8 +189,14 @@ data ServerConfig = ServerConfig
     , scHooks :: Hooks
     , scTlsHooks :: ServerHooks
     , scUse0RTT :: Bool
+    -- ^ Accept 0-RTT on the 2nd connection if possible.
+    --
+    -- Default: 'False'
     , scMaxDatagramFrameSize :: Int
-    -- ^ Use 0-RTT on the 2nd connection if possible.
+    -- ^ The largest DATAGRAM frame this end receives (RFC 9221).  0 does
+    -- not support DATAGRAM frames.
+    --
+    -- Default: 0
     -- server original
     , scAddresses :: [(IP, PortNumber)]
     -- ^ Server addresses assigned to used network interfaces.
@@ -224,7 +229,7 @@ data ServerConfig = ServerConfig
     , scShutdownGrace :: Int
     -- ^ How long, in microseconds, a server told to stop waits for its
     --   connections to end by themselves before closing them.  Meanwhile
-    --   new connections are refused, and 'waitServerStoppingSTM' tells
+    --   new connections are refused, and 'Network.QUIC.waitServerStoppingSTM' tells
     --   each connection.  The default is 5 sec; 0 or less closes them at
     --   once.
     --
@@ -235,7 +240,7 @@ data ServerConfig = ServerConfig
     -- connections to stop it through, and stopping one this way closes no
     -- socket and raises nothing: the dispatchers see it where they wait for
     -- a datagram and end, the connections are told the server is going, and
-    -- 'run' returns.  With 'scShutdownGrace', the connections are given
+    -- 'Network.QUIC.Server.run' returns.  With 'scShutdownGrace', the connections are given
     -- that long first.  The default does nothing with it.
     }
 
@@ -248,11 +253,7 @@ defaultServerConfig =
         , scGroups = supportedGroups defaultSupported
         , scGroupsTLS13 = supportedGroupsTLS13 defaultSupported
         , scParameters = defaultParameters
-#if MIN_VERSION_tls(2,1,10)
         , scKeyLog = defaultKeyLogger
-#else
-        , scKeyLog = \ ~_ -> return ()
-#endif
         , scQLog = Nothing
         , scCredentials = mempty
         , scHooks = defaultHooks

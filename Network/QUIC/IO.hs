@@ -347,10 +347,10 @@ recvStream s n = do
                 sendFrames conn RTT1Level [MaxData newMax]
     return bs
 
--- | 'recvStream' which gives up once the 'STM' action succeeds, having
---   taken nothing from the stream, which can be read on.  An ended
---   connection, a FIN or a reset are told as by 'recvStream'.  One thread
---   at a time reads a stream.
+-- | 'Network.QUIC.recvStream' which gives up once the 'STM' action
+--   succeeds, having taken nothing from the stream, which can be read on.
+--   An ended connection, a FIN or a reset are told as by
+--   'Network.QUIC.recvStream'.  One thread at a time reads a stream.
 --
 --   @since 0.4.0
 recvStreamWith :: Stream -> Int -> STM a -> IO (Either a ByteString)
@@ -397,7 +397,7 @@ stopStream s aerr = do
         putOutput conn $ OutControl lvl [frame]
 
 -- | Sending a DATAGRAM frame to the peer.
---   If the datagram is larger than the peer's `max_datagram_frame_size`
+--   If the datagram is larger than the peer's @max_datagram_frame_size@
 --   an exception is thrown.
 sendDatagram :: Connection -> ByteString -> IO ()
 sendDatagram conn dat = do
@@ -441,3 +441,10 @@ recvDatagramMany = atomically . flushDatagramQSTM . connRecvDatagramQ
 -- | Receiving a DATAGRAM frame in STM.
 recvDatagramSTM :: Connection -> STM ByteString
 recvDatagramSTM conn = readDatagramQSTM (connRecvDatagramQ conn) `orElse` waitFinishedSTM conn
+
+-- | 'recvDatagram' which gives up once the 'STM' action succeeds.
+--
+--   @since 0.4.0
+recvDatagramWith :: Connection -> STM a -> IO (Either a ByteString)
+recvDatagramWith conn giveUp =
+    atomically $ (Right <$> recvDatagramSTM conn) `orElse` (Left <$> giveUp)

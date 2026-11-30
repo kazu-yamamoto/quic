@@ -429,7 +429,7 @@ abortRequested _ ex = return ex
 -- | Waiting for 'requestEnd' and raising what it was asked with:
 --   one of a connection's protocol threads, so that it ends the connection
 --   as any of them failing does.  Returning once it has ended otherwise.
---   The 'STM' action given up on ends it with NO_ERROR.  When the
+--   The 'STM.STM' action given up on ends it with NO_ERROR.  When the
 --   application is done by then, what it returned is not given up on, but
 --   what is left to send is: it ends as the application's end does.
 watchAbortRequest :: Connection -> STM.STM () -> IO ()
@@ -473,7 +473,7 @@ watchAbortRequest conn@Connection{..} giveUp = do
 --   They used to be cancelled at once, in the middle of a send at worst.
 --
 --   When the protocol threads end normally, the application runs to its
---   end, unless the 'STM' action succeeds first: it is then given the same
+--   end, unless the 'STM.STM' action succeeds first: it is then given the same
 --   grace, and 'ConnectionIsClosed' is thrown.
 concurrentlyApp :: Connection -> STM.STM () -> IO a -> IO b -> IO (a, b)
 concurrentlyApp conn giveUp protocol app =
@@ -536,14 +536,16 @@ runProtocolThreadsWith endCause acts = T.withThreadManager killedTimeout $ \mgr 
             []
                 | all isJust rs -> return Nothing
                 | otherwise -> retry
-    forM_ mfailed $ \e -> do
-        expired <- registerDelay appGracePeriod
-        atomically $
-            mapM_ T.waitManagedSTM as `orElse` (readTVar expired >>= STM.check)
-        -- What ended the connection first, rather than a thread failing
-        -- of it which happened to be seen first.
-        cause <- endCause
-        E.throwIO $ fromMaybe e cause
+    case mfailed of
+        Nothing -> return ()
+        Just e -> do
+            expired <- registerDelay appGracePeriod
+            atomically $
+                mapM_ T.waitManagedSTM as `orElse` (readTVar expired >>= STM.check)
+            -- What ended the connection first, rather than a thread failing
+            -- of it which happened to be seen first.
+            cause <- endCause
+            E.throwIO $ fromMaybe e cause
 
 -- | How long the application, and then each protocol thread, has to
 --   finish by itself once the protocol threads have failed (microseconds).
