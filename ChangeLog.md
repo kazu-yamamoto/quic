@@ -1,5 +1,16 @@
 # ChangeLog
 
+## 0.3.26
+
+Security fixes against unauthenticated peers.  Adds `scMaxHandshakes`
+and `scMaxHandshakesPerAddress`.
+
+* Bound the packets kept until their keys are there
+* Restart the idle timer only on packets that decrypt
+* Give a server's handshake 10 seconds
+* Answer with a Retry or refuse over limits on handshakes going on
+* Limit CONNECTION_REFUSED to 100 a second
+
 ## 0.3.25
 
 From the v0.3 branch: main goes on to 0.4, whose types change.  Fixes
