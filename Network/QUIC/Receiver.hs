@@ -3,17 +3,24 @@
 
 module Network.QUIC.Receiver (
     receiver,
+    receiverWith,
     processFrame,
     processReceivedPacket,
     processReceivedPacketHandshake,
 ) where
 
 import Control.Concurrent.STM (
+    TVar,
     atomically,
+    newTVarIO,
     orElse,
+    readTVar,
+    registerDelay,
+    retry,
     writeTVar,
  )
 import qualified Control.Exception as E
+import qualified Control.Monad.STM as STM
 import qualified Data.ByteString as BS
 import Network.Socket (SockAddr, Socket)
 import Network.TLS (AlertDescription (..))
@@ -36,20 +43,34 @@ import Network.QUIC.Stream
 import Network.QUIC.Types as QUIC
 
 receiver :: Connection -> IO ()
-receiver conn = handleLogT logAction body
+receiver conn = do
+    -- A server's handshake has 'handshakeTimeout', however busy the peer.
+    hsExpired <-
+        if isServer conn
+            then let Microseconds us = milliToMicro handshakeTimeout in registerDelay (fromIntegral us)
+            else newTVarIO False
+    receiverWith conn hsExpired
+
+-- | 'receiver' whose handshake times out once the variable is 'True'.
+receiverWith :: Connection -> TVar Bool -> IO ()
+receiverWith conn hsExpired = handleLogT logAction body
   where
     body = loopHandshake
     -- 'Nothing' once another thread has ended the connection.
-    recvTimeout = do
+    recvTimeout inHandshake = do
         -- The idle timer is the connection's watchdog, waited for beside
-        -- the packet.  RFC 9000 Sec 10.1: it restarts on receiving a
-        -- packet and on the first ack-eliciting packet sent after that.
+        -- the packet.
         got <-
             atomically $
                 (Ended <$ connectionEndedSTM conn)
-                    `orElse` (Got <$> connRecv conn <* received)
+                    `orElse` (Got <$> connRecv conn)
+                    `orElse` handshakeOver inHandshake
                     `orElse` (Expired <$ timedOutSTM (connIdle conn))
         case got of
+            HandshakeExpired -> do
+                qlogDebug conn $ Debug "handshake timeout"
+                writeIORef (connCloseSent conn) True
+                E.throwIO $ ConnectionIsTimeout "Server handshake"
             Expired -> do
                 qlogDebug conn $ Debug "recv timeout"
                 -- RFC 9000 Sec 10.1: closed silently, with no
@@ -68,20 +89,32 @@ receiver conn = handleLogT logAction body
                     else E.throwIO $ ConnectionIsClosed "idle timeout"
             Got x -> return $ Just x
             _ -> return Nothing
-    received = do
+    -- Not once the handshake is over: this loop learns that only from the
+    -- next packet, which an idle peer may not send.
+    handshakeOver inHandshake
+        | inHandshake = do
+            readTVar hsExpired >>= STM.check
+            st <- readTVar $ connectionState $ connState conn
+            STM.check $ st < Established
+            return HandshakeExpired
+        | otherwise = retry
+    -- RFC 9000 Sec 10.1: the timer restarts on a packet received and
+    -- processed successfully, and on the first ack-eliciting packet sent
+    -- after that.  A packet that does not decrypt restarts nothing.
+    processed ok = when ok $ atomically $ do
         writeTVar (connAckElicitingSent conn) False
         touchIdle conn
     loopHandshake = do
-        mrpkt <- recvTimeout
+        mrpkt <- recvTimeout True
         -- Not 'forM_', which would leave each loop a frame to return to.
         case mrpkt of
             Nothing -> return ()
             Just rpkt -> do
-                processReceivedPacketHandshake conn rpkt
+                processReceivedPacketHandshake'' conn rpkt >>= processed
                 established <- isConnectionEstablished conn
                 if established then loopEstablished else loopHandshake
     loopEstablished = do
-        mrpkt <- recvTimeout
+        mrpkt <- recvTimeout False
         case mrpkt of
             Nothing -> return ()
             Just rpkt -> do
@@ -109,7 +142,7 @@ receiver conn = handleLogT logAction body
                             writeIORef (sentRetirePriorTo conn) False
                             unless sent $
                                 sendFrames conn RTT1Level [NewConnectionID cidInfo 0]
-                        processReceivedPacket' conn (Just cidChanged) rpkt
+                        processReceivedPacket' conn (Just cidChanged) rpkt >>= processed
                         shouldUpdatePeer <-
                             if shouldUpdate
                                 then shouldUpdatePeerCID conn
@@ -121,24 +154,30 @@ receiver conn = handleLogT logAction body
                 loopEstablished
     logAction msg = connDebugLog conn ("debug: receiver: " <> msg)
 
-data Got = Got ReceivedPacket | Expired | Ended
+data Got = Got ReceivedPacket | Expired | HandshakeExpired | Ended
 
 processReceivedPacketHandshake :: Connection -> ReceivedPacket -> IO ()
-processReceivedPacketHandshake conn rpkt
-    | serverZeroRTT conn rpkt = dropServerZeroRTT conn rpkt
+processReceivedPacketHandshake conn = void . processReceivedPacketHandshake'' conn
+
+-- | 'True' if the packet decrypted and was processed.
+processReceivedPacketHandshake'' :: Connection -> ReceivedPacket -> IO Bool
+processReceivedPacketHandshake'' conn rpkt
+    | serverZeroRTT conn rpkt = dropServerZeroRTT conn rpkt >> return False
     | otherwise = processReceivedPacketHandshake' conn rpkt
 
-processReceivedPacketHandshake' :: Connection -> ReceivedPacket -> IO ()
+processReceivedPacketHandshake' :: Connection -> ReceivedPacket -> IO Bool
 processReceivedPacketHandshake' conn rpkt = do
     let CryptPacket hdr crypt = rpCryptPacket rpkt
         lvl = rpEncryptionLevel rpkt
     mx <- waitWithin (Microseconds 10000) $ waitEncryptionLevelSTM conn lvl
     case mx of
         Nothing -> do
-            putOffCrypto conn lvl rpkt
+            kept <- putOffCrypto conn lvl rpkt
+            unless kept $ qlogDropped conn (hdr, "too_many_pending" :: String)
             when (isClient conn) $ do
                 lvl' <- getEncryptionLevel conn
                 speedup (connLDCC conn) lvl' ("not decryptable: " <> toLogStr (show lvl))
+            return False
         -- RFC 9000 Sec 7.2 and RFC 9001 Sec 4.9.1: what a packet tells us of
         -- the connection is taken only once it decrypts, or anyone on the
         -- path could break the handshake with a packet of garbage.
@@ -156,8 +195,9 @@ processReceivedPacketHandshake' conn rpkt = do
                 case mver of
                     -- RFC 9368 Sec 4: only a version we offered.
                     Just peerVer
-                        | peerVer `notElem` otherVersions (origVersionInfo conn) ->
+                        | peerVer `notElem` otherVersions (origVersionInfo conn) -> do
                             qlogDropped conn (hdr, "unoffered_version" :: String)
+                            return False
                     _ -> do
                         dcid <- getClientDstCID conn
                         mplain <- decryptReceived conn rpkt $ case mver of
@@ -204,13 +244,14 @@ processReceivedPacketHandshake' conn rpkt = do
                 processDecrypted conn Nothing rpkt mplain
 
 processReceivedPacket :: Connection -> ReceivedPacket -> IO ()
-processReceivedPacket conn = processReceivedPacket' conn Nothing
+processReceivedPacket conn = void . processReceivedPacket' conn Nothing
 
 -- | With whether the packet came on a CID other than the one in use, once
---   the handshake is over: only then may the peer migrate.
-processReceivedPacket' :: Connection -> Maybe Bool -> ReceivedPacket -> IO ()
+--   the handshake is over: only then may the peer migrate.  'True' if it
+--   decrypted and was processed.
+processReceivedPacket' :: Connection -> Maybe Bool -> ReceivedPacket -> IO Bool
 processReceivedPacket' conn mcidChanged rpkt
-    | serverZeroRTT conn rpkt = dropServerZeroRTT conn rpkt
+    | serverZeroRTT conn rpkt = dropServerZeroRTT conn rpkt >> return False
     | otherwise = do
         let CryptPacket _ crypt = rpCryptPacket rpkt
         mplain <- decryptReceived conn rpkt $ decryptCrypt conn crypt lvl
@@ -248,8 +289,9 @@ decryptReceived conn rpkt decrypt = do
     decrypt
 
 -- | Processing what 'decryptReceived' gave, 'Nothing' if it did not decrypt.
+--   'True' if it was a new packet that decrypted.
 processDecrypted
-    :: Connection -> Maybe Bool -> ReceivedPacket -> Maybe Plain -> IO ()
+    :: Connection -> Maybe Bool -> ReceivedPacket -> Maybe Plain -> IO Bool
 processDecrypted conn mcidChanged rpkt mplain = do
     let CryptPacket hdr crypt = rpCryptPacket rpkt
         lvl = rpEncryptionLevel rpkt
@@ -259,7 +301,9 @@ processDecrypted conn mcidChanged rpkt mplain = do
         Nothing -> return False
     case mplain of
         -- RFC 9000 Sec 12.3: a packet processed already is discarded.
-        Just _ | dup -> qlogDropped conn (hdr, "duplicate" :: String)
+        Just _ | dup -> do
+            qlogDropped conn (hdr, "duplicate" :: String)
+            return False
         Just plain@Plain{..} -> do
             addRxBytes conn $ rpReceivedBytes rpkt
             when (isIllegalReservedBits plainMarks || isNoFrames plainMarks) $
@@ -298,6 +342,7 @@ processDecrypted conn mcidChanged rpkt mplain = do
                         when sup $ do
                             qlogDebug conn $ Debug "ping for speedup"
                             sendFrames conn lvl [Ping]
+            return True
         Nothing -> do
             -- RFC 9001 Sec 6.6: "endpoints MUST count the number of received
             -- packets that fail authentication during the lifetime of a
@@ -317,6 +362,7 @@ processDecrypted conn mcidChanged rpkt mplain = do
                     <> bhow lvl
                     <> " size = "
                     <> bhow (BS.length $ cryptPacket crypt)
+            return False
 
 isSendOnly :: Connection -> StreamId -> Bool
 isSendOnly conn sid

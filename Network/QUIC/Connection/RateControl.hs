@@ -8,6 +8,7 @@ module Network.QUIC.Connection.RateControl (
     pathResponseLimit,
     queuedControlLimit,
     statelessResetLimit,
+    refusalLimit,
     statelessResetSize,
     statelessResetSizeFor,
 
@@ -16,6 +17,7 @@ module Network.QUIC.Connection.RateControl (
     withinPathResponseLimit,
     enforceQueuedControlLimit,
     withinStatelessResetLimit,
+    withinRefusalLimit,
 ) where
 
 import Network.Control (Rate, addRate)
@@ -67,6 +69,11 @@ queuedControlLimit = 16384
 -- | Per server, stateless resets sent.  The rest are not sent.
 statelessResetLimit :: PerSecond
 statelessResetLimit = PerSecond 20
+
+-- | Per server, CONNECTION_REFUSED sent.  The rest are not sent: a client
+--   not told gives up by itself.
+refusalLimit :: PerSecond
+refusalLimit = PerSecond 100
 
 -- | The largest stateless reset we send, in octets.
 statelessResetSize :: Int
@@ -130,3 +137,7 @@ enforceQueuedControlLimit conn = do
 -- | Whether a stateless reset may be sent under 'statelessResetLimit'.
 withinStatelessResetLimit :: Rate -> IO Bool
 withinStatelessResetLimit rate = addWithin rate 1 statelessResetLimit
+
+-- | Whether a CONNECTION_REFUSED may be sent under 'refusalLimit'.
+withinRefusalLimit :: Rate -> IO Bool
+withinRefusalLimit rate = addWithin rate 1 refusalLimit

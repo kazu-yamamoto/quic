@@ -255,6 +255,7 @@ runServer conf server0 dispatch acc = (`E.finally` done) $ do
             handshaker <- handshakeServer conf' conn myAuthCIDs srt
             let server = do
                     wait1RTTReady conn
+                    accHandshakeOver acc
                     afterHandshakeServer conf conn
                     server0 conn
                     mainDone conn
@@ -321,6 +322,7 @@ runServer conf server0 dispatch acc = (`E.finally` done) $ do
     done = do
         closeRecvQ $ accRecvQ acc
         accForget acc
+        accHandshakeOver acc
         releaseConnection dispatch
     open = createServerConnection conf dispatch acc
     -- 'killReaders' stops this connection's own threads and sees them out,

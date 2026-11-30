@@ -41,21 +41,31 @@ import Network.QUIC.Types
 ----------------------------------------------------------------
 
 setEncryptionLevel :: Connection -> EncryptionLevel -> IO ()
-setEncryptionLevel Connection{..} lvl = do
-    let q = connRecvQ
-    atomically $ do
-        writeTVar (encryptionLevel connState) lvl
-        case lvl of
-            HandshakeLevel -> do
-                readTVar (pendingQ ! RTT0Level) >>= mapM_ (prependRecvQ q)
-                readTVar (pendingQ ! HandshakeLevel) >>= mapM_ (prependRecvQ q)
-            RTT1Level ->
-                readTVar (pendingQ ! RTT1Level) >>= mapM_ (prependRecvQ q)
-            _ -> return ()
+setEncryptionLevel Connection{..} lvl = atomically $ do
+    writeTVar (encryptionLevel connState) lvl
+    case lvl of
+        HandshakeLevel -> do
+            flush RTT0Level
+            flush HandshakeLevel
+        RTT1Level -> flush RTT1Level
+        _ -> return ()
+  where
+    -- Emptied as well, or the packets stay for the connection's life.
+    flush l = do
+        let tv = pendingQ ! l
+        readTVar tv >>= mapM_ (prependRecvQ connRecvQ)
+        writeTVar tv []
 
-putOffCrypto :: Connection -> EncryptionLevel -> ReceivedPacket -> IO ()
-putOffCrypto Connection{..} lvl rpkt =
-    atomically $ modifyTVar' (pendingQ ! lvl) (rpkt :)
+-- | Keeping a packet until its keys are there, unless 'maxPendingPackets'
+--   are kept already, which a peer not finishing the handshake could
+--   otherwise push without bound.  'False' if it is dropped.
+putOffCrypto :: Connection -> EncryptionLevel -> ReceivedPacket -> IO Bool
+putOffCrypto Connection{..} lvl rpkt = atomically $ do
+    let tv = pendingQ ! lvl
+    rpkts <- readTVar tv
+    if length rpkts < maxPendingPackets
+        then writeTVar tv (rpkt : rpkts) >> return True
+        else return False
 
 waitEncryptionLevelSTM :: Connection -> EncryptionLevel -> STM ()
 waitEncryptionLevelSTM Connection{..} lvl = do
