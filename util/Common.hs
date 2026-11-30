@@ -9,8 +9,11 @@ module Common (
     parseOpts,
     secondsToMicro,
     exitUsage,
+    exitError,
+    reportingIOErrors,
 ) where
 
+import qualified Control.Exception as E
 import Data.Bits
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
@@ -18,7 +21,9 @@ import qualified Data.ByteString.Char8 as C8
 import Control.Monad (foldM)
 import Data.Maybe
 import System.Console.GetOpt
+import System.Environment (getProgName)
 import System.Exit
+import System.IO (hPutStrLn, stderr)
 import Text.Read (readMaybe)
 import Network.TLS hiding (Version)
 
@@ -92,3 +97,16 @@ secondsToMicro :: Int -> Int
 secondsToMicro s
     | s >= maxBound `div` 1000000 = maxBound
     | otherwise = s * 1000000
+
+-- | Showing the message after the program name on stderr, and exiting
+--   with 1.
+exitError :: String -> IO b
+exitError msg = do
+    name <- getProgName
+    hPutStrLn stderr $ name ++ ": " ++ msg
+    exitWith $ ExitFailure 1
+
+-- | Reporting an I/O error, a refused connection or a port in use, in one
+--   line rather than as an uncaught exception.
+reportingIOErrors :: IO a -> IO a
+reportingIOErrors = E.handle $ \e -> exitError $ show (e :: E.IOException)

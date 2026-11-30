@@ -125,7 +125,7 @@ chooseALPN ver protos = return $ case mh3idx of
     mhqidx = hqX `L.elemIndex` protos
 
 main :: IO ()
-main = do
+main = reportingIOErrors $ do
     hSetBuffering stdout NoBuffering
     args <- getArgs
     (Options{..}, ips) <- serverOpts args
@@ -138,7 +138,7 @@ main = do
             credentialLoadX509 optCertFile optKeyFile
                 `E.catch` \e -> return $ Left $ show (e :: E.IOException)
     cred@(!_cc, !_priv) <-
-        loadCred >>= either (showUsageAndExit . ("cannot load credentials: " ++)) return
+        loadCred >>= either (exitError . ("cannot load credentials: " ++)) return
     let sc0 = defaultServerConfig
         sc =
             sc0
