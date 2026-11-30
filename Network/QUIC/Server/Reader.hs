@@ -19,6 +19,15 @@ module Network.QUIC.Server.Reader (
     -- * Accepting
     Accept (..),
 
+    -- * Handshakes going on
+    Handshakes (..),
+    noHandshakes,
+    AddrKey (..),
+    addrKey,
+    Admission (..),
+    admitHandshakeWith,
+    releaseHandshakeWith,
+
     -- * Receiving and reading
     RecvQ,
     RecvQDict,
@@ -39,9 +48,11 @@ import qualified Data.Map.Strict as M
 import Network.ByteOrder
 import Network.Control (Rate, newRate)
 import Network.Socket (
+    HostAddress,
     SockAddr (..),
     Socket,
     isClosedSocketError,
+    tupleToHostAddress,
  )
 import qualified Network.Socket.ByteString as NSB
 import qualified System.ThreadManager as T
@@ -76,7 +87,67 @@ data Dispatch = Dispatch
     -- what a connection's 'stop' reaches it by.
     , connectionCount :: TVar Int
     -- ^ Connections forked and not yet ended, for 'scMaxConnections'.
+    , handshakes :: TVar Handshakes
+    -- ^ Handshakes going on, for 'scMaxHandshakes' and
+    -- 'scMaxHandshakesPerAddress'.
     }
+
+-- | All of them, and those of each address, validated or not.
+data Handshakes = Handshakes Int (Map (Bool, AddrKey) Int)
+    deriving (Eq, Show)
+
+noHandshakes :: Handshakes
+noHandshakes = Handshakes 0 M.empty
+
+-- | An IPv4 address, or an IPv6 /64: a host has a /64 of its own.
+data AddrKey = AddrKey4 HostAddress | AddrKey6 Word32 Word32 | AddrKeyOther
+    deriving (Eq, Ord, Show)
+
+addrKey :: SockAddr -> AddrKey
+addrKey (SockAddrInet _ ha) = AddrKey4 ha
+addrKey (SockAddrInet6 _ _ (a, b, c, d) _)
+    -- IPv4-mapped: the tuple is in host byte order, a 'HostAddress' is not.
+    | a == 0 && b == 0 && c == 0xffff =
+        AddrKey4 $ tupleToHostAddress (byte 24, byte 16, byte 8, byte 0)
+    | otherwise = AddrKey6 a b
+  where
+    byte n = fromIntegral (d `shiftR` n)
+addrKey _ = AddrKeyOther
+
+data Admission = Admitted | NeedRetry | Refused
+    deriving (Eq, Show)
+
+-- | Counting a handshake in under the two limits, unless they say a Retry
+--   or a refusal.  A Retry for an address not validated: one that is
+--   spoofed is not counted against the address, so it cannot lock the
+--   real one out.
+admitHandshakeWith
+    :: Int -> Int -> Bool -> AddrKey -> Handshakes -> (Admission, Handshakes)
+admitHandshakeWith maxAll maxAddr valid key hs@(Handshakes n m)
+    | not valid && (overAll || overAddr) = (NeedRetry, hs)
+    | overAddr = (Refused, hs)
+    | otherwise = (Admitted, Handshakes (n + 1) (M.insert (valid, key) (k + 1) m))
+  where
+    k = M.findWithDefault 0 (valid, key) m
+    overAll = maxAll > 0 && n >= maxAll
+    overAddr = maxAddr > 0 && k >= maxAddr
+
+releaseHandshakeWith :: Bool -> AddrKey -> Handshakes -> Handshakes
+releaseHandshakeWith valid key (Handshakes n m) =
+    Handshakes (n - 1) (M.update dec (valid, key) m)
+  where
+    dec k
+        | k <= 1 = Nothing
+        | otherwise = Just (k - 1)
+
+admitHandshake :: Dispatch -> ServerConfig -> Bool -> AddrKey -> STM Admission
+admitHandshake Dispatch{..} ServerConfig{..} valid key =
+    stateTVar handshakes $
+        admitHandshakeWith scMaxHandshakes scMaxHandshakesPerAddress valid key
+
+releaseHandshake :: Dispatch -> Bool -> AddrKey -> STM ()
+releaseHandshake Dispatch{..} valid key =
+    modifyTVar' handshakes $ releaseHandshakeWith valid key
 
 newDispatch :: ServerConfig -> IO () -> IO Dispatch
 newDispatch ServerConfig{..} stopNow =
@@ -90,6 +161,7 @@ newDispatch ServerConfig{..} stopNow =
         <*> T.newThreadManager
         <*> pure stopNow
         <*> newTVarIO 0
+        <*> newTVarIO noHandshakes
   where
     conf =
         CT.defaultConfig
@@ -216,6 +288,8 @@ data Accept = Accept
     -- ^ Taking the receive queue out of the source table, once ended
     , accAddressValidated :: Bool
     , accTime :: TimeMicrosecond
+    , accHandshakeOver :: IO ()
+    -- ^ Counting the handshake out, once however often it is called
     }
 
 ----------------------------------------------------------------
@@ -319,7 +393,7 @@ dispatch
     -> IO ()
 dispatch
     d@Dispatch{..}
-    ServerConfig{..}
+    conf@ServerConfig{..}
     forkConnection
     logAction
     mysock
@@ -398,20 +472,34 @@ dispatch
                 -- A retransmission of an Initial already accepted.
                 Just q -> writeRecvQ q $ mkReceivedPacket cpkt tim siz lvl
                 Nothing -> do
-                    ok <- reserveConnection d scMaxConnections
-                    if ok
-                        then accept myAuthCIDs peerAuthCIDs addrValid key
-                        else -- RFC 9000 Sec 5.2.2: "If a server refuses to
-                        -- accept a new connection, it SHOULD send an Initial
-                        -- packet containing a CONNECTION_CLOSE frame with
-                        -- error code CONNECTION_REFUSED."
-                            encodeInitialRefusal peerVer sCID dCID >>= send'
+                    adm <- atomically $ admitHandshake d conf addrValid akey
+                    case adm of
+                        NeedRetry -> sendRetry
+                        Refused -> refuse
+                        Admitted -> do
+                            ok <- reserveConnection d scMaxConnections
+                            if ok
+                                then accept myAuthCIDs peerAuthCIDs addrValid key
+                                else do
+                                    atomically $ releaseHandshake d addrValid akey
+                                    refuse
+        akey = addrKey peersa
+        -- RFC 9000 Sec 5.2.2: "If a server refuses to accept a new
+        -- connection, it SHOULD send an Initial packet containing a
+        -- CONNECTION_CLOSE frame with error code CONNECTION_REFUSED."
+        refuse = encodeInitialRefusal peerVer sCID dCID >>= send'
         accept myAuthCIDs peerAuthCIDs addrValid key = do
             (q, exist) <- lookupInsertRecvQDict srcTable key
             writeRecvQ q $ mkReceivedPacket cpkt tim siz lvl
             -- Another dispatcher got there first.
-            when exist $ releaseConnection d
+            when exist $ do
+                releaseConnection d
+                atomically $ releaseHandshake d addrValid akey
             unless exist $ do
+                overRef <- newIORef False
+                let over = do
+                        first <- atomicModifyIORef' overRef $ \b -> (True, b)
+                        unless first $ atomically $ releaseHandshake d addrValid akey
                 let reg = registerConnectionDict dstTable
                     unreg cid =
                         fire' (Microseconds 1000000) $ unregisterConnectionDict dstTable cid
@@ -429,6 +517,7 @@ dispatch
                             , accForget = deleteRecvQDict srcTable key q
                             , accAddressValidated = addrValid
                             , accTime = tim
+                            , accHandshakeOver = over
                             }
                 forkConnection acc
         -- Initial: DCID=S1, SCID=C1 ->

@@ -13,6 +13,8 @@ module Network.QUIC.Server (
     scWantClientCert,
     scRequireRetry,
     scMaxConnections,
+    scMaxHandshakes,
+    scMaxHandshakesPerAddress,
     scUse0RTT,
     scMaxDatagramFrameSize,
     scCiphers,
