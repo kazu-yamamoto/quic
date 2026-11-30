@@ -131,8 +131,6 @@ data ClientConfig = ClientConfig
     -- ^ If 'True', SNI is used. Otherwise, the SNI extension is not sent.
     --
     -- Default: 'True'
-    --
-    -- @since 0.4.0
     }
 
 -- | The default value for client configuration.

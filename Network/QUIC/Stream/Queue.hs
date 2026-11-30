@@ -26,7 +26,7 @@ takeRecvStreamQ Stream{..} =
 --   something is in the queue (data, a FIN or a reset), or the connection
 --   has ended.
 --
---   @since 0.4.0
+--   @since 0.3.25
 waitReadableSTM :: Stream -> STM ()
 waitReadableSTM Stream{..} = do
     eos <- readTVar $ endOfStream streamRecvQ

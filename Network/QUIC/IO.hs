@@ -30,11 +30,15 @@ unidirectionalStream conn = do
 
 -- | 'stream' which gives up waiting for the peer's limit on streams once
 --   the 'STM' action succeeds.
+--
+--   @since 0.4.0
 streamWith :: Connection -> STM a -> IO (Either a Stream)
 streamWith conn giveUp =
     waitMyNewStreamIdWith conn giveUp >>= traverse (addStream conn)
 
 -- | 'unidirectionalStream' which gives up as 'streamWith' does.
+--
+--   @since 0.4.0
 unidirectionalStreamWith :: Connection -> STM a -> IO (Either a Stream)
 unidirectionalStreamWith conn giveUp =
     waitMyNewUniStreamIdWith conn giveUp >>= traverse (addStream conn)
@@ -70,12 +74,16 @@ sendStreamMany :: Stream -> [ByteString] -> IO ()
 sendStreamMany s dats = either id return =<< sendStreamManyWith s dats retry
 
 -- | 'sendStream' which gives up as 'sendStreamManyWith' does.
+--
+--   @since 0.4.0
 sendStreamWith :: Stream -> ByteString -> STM a -> IO (Either a ())
 sendStreamWith s dat = sendStreamManyWith s [dat]
 
 -- | 'sendStreamMany' which gives up waiting for the flow control window
 --   once the 'STM' action succeeds.  Part of the data may have been sent
 --   by then, so the stream is to be reset.
+--
+--   @since 0.4.0
 sendStreamManyWith :: Stream -> [ByteString] -> STM a -> IO (Either a ())
 sendStreamManyWith _ [] _ = return $ Right ()
 sendStreamManyWith s dats0 giveUp = do
@@ -184,6 +192,8 @@ shutdownStream s = either return return =<< shutdownStreamWith s retry
 
 -- | 'shutdownStream' which gives up waiting for the FIN to go out once the
 --   'STM' action succeeds.  The FIN is queued all the same.
+--
+--   @since 0.4.0
 shutdownStreamWith :: Stream -> STM a -> IO (Either a ())
 shutdownStreamWith s giveUp = do
     sclosed <- isTxStreamClosed s
@@ -206,7 +216,10 @@ closeStream s =
 --   H3_NO_ERROR there (RFC 9114, section 4.1).  The stream is closed and
 --   released either way.
 --
---   @since 0.4.0
+--   Changed in 0.4.0: it was @Stream -> ApplicationProtocolError -> IO ()@,
+--   and now takes the 'STM' action and returns 'Either'.
+--
+--   @since 0.3.20
 closeStreamWith
     :: Stream -> ApplicationProtocolError -> STM a -> IO (Either a ())
 closeStreamWith s aerr giveUp = do

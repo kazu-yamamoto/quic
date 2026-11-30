@@ -19,7 +19,7 @@ takeInputSTM conn = readTQueue (inputQ conn) `orElse` waitFinishedSTM conn
 -- | Waiting until 'Network.QUIC.acceptStream' would not block: a stream
 --   the peer opened is waiting, or the connection has ended.
 --
---   @since 0.4.0
+--   @since 0.3.25
 waitAcceptableSTM :: Connection -> STM ()
 waitAcceptableSTM conn =
     void (peekTQueue $ inputQ conn) `orElse` connectionEndedSTM conn

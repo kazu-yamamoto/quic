@@ -741,7 +741,7 @@ isConnectionEnded conn = isJust <$> readTVarIO (connEnd conn)
 --   and the like throw once it has.  It never returns, so it can be
 --   composed with a wait of the caller's own to give up on that wait.
 --
---   @since 0.4.0
+--   @since 0.3.25
 waitFinishedSTM :: Connection -> STM a
 waitFinishedSTM conn = readTVar (connEnd conn) >>= maybe retry throwSTM
 
