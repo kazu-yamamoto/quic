@@ -120,6 +120,19 @@ spec = do
             let timedOut (Just (Left (ConnectionIsClosed "idle timeout"))) = True
                 timedOut _ = False
             r `shouldSatisfy` timedOut
+    describe "a server's handshake" $ do
+        it "times out however long the idle timeout" $ do
+            (_, serverConn) <- makeConnections serverConf Version1
+            expired <- newTVarIO True
+            r <- Timeout.timeout 1000000 $ E.try (receiverWith serverConn expired)
+            let handshakeTimedOut (Just (Left (ConnectionIsTimeout "Server handshake"))) = True
+                handshakeTimedOut _ = False
+            r `shouldSatisfy` handshakeTimedOut
+        it "does not time out once established" $ do
+            (_, serverConn) <- makeConnections serverConf Version1
+            setConnectionEstablished serverConn
+            expired <- newTVarIO True
+            Timeout.timeout 500000 (receiverWith serverConn expired) `shouldReturn` Nothing
     -- RFC 9000 Sec 12.3: a packet processed already is discarded.
     describe "a duplicated packet" $ do
         it "is processed once" $ do

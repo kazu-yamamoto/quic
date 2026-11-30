@@ -3,17 +3,24 @@
 
 module Network.QUIC.Receiver (
     receiver,
+    receiverWith,
     processFrame,
     processReceivedPacket,
     processReceivedPacketHandshake,
 ) where
 
 import Control.Concurrent.STM (
+    TVar,
     atomically,
+    newTVarIO,
     orElse,
+    readTVar,
+    registerDelay,
+    retry,
     writeTVar,
  )
 import qualified Control.Exception as E
+import qualified Control.Monad.STM as STM
 import qualified Data.ByteString as BS
 import Network.Socket (SockAddr, Socket)
 import Network.TLS (AlertDescription (..))
@@ -36,19 +43,34 @@ import Network.QUIC.Stream
 import Network.QUIC.Types as QUIC
 
 receiver :: Connection -> IO ()
-receiver conn = handleLogT logAction body
+receiver conn = do
+    -- A server's handshake has 'handshakeTimeout', however busy the peer.
+    hsExpired <-
+        if isServer conn
+            then let Microseconds us = milliToMicro handshakeTimeout in registerDelay (fromIntegral us)
+            else newTVarIO False
+    receiverWith conn hsExpired
+
+-- | 'receiver' whose handshake times out once the variable is 'True'.
+receiverWith :: Connection -> TVar Bool -> IO ()
+receiverWith conn hsExpired = handleLogT logAction body
   where
     body = loopHandshake
     -- 'Nothing' once another thread has ended the connection.
-    recvTimeout = do
+    recvTimeout inHandshake = do
         -- The idle timer is the connection's watchdog, waited for beside
         -- the packet.
         got <-
             atomically $
                 (Ended <$ connectionEndedSTM conn)
                     `orElse` (Got <$> connRecv conn)
+                    `orElse` handshakeOver inHandshake
                     `orElse` (Expired <$ timedOutSTM (connIdle conn))
         case got of
+            HandshakeExpired -> do
+                qlogDebug conn $ Debug "handshake timeout"
+                writeIORef (connCloseSent conn) True
+                E.throwIO $ ConnectionIsTimeout "Server handshake"
             Expired -> do
                 qlogDebug conn $ Debug "recv timeout"
                 -- RFC 9000 Sec 10.1: closed silently, with no
@@ -67,6 +89,15 @@ receiver conn = handleLogT logAction body
                     else E.throwIO $ ConnectionIsClosed "idle timeout"
             Got x -> return $ Just x
             _ -> return Nothing
+    -- Not once the handshake is over: this loop learns that only from the
+    -- next packet, which an idle peer may not send.
+    handshakeOver inHandshake
+        | inHandshake = do
+            readTVar hsExpired >>= STM.check
+            st <- readTVar $ connectionState $ connState conn
+            STM.check $ st < Established
+            return HandshakeExpired
+        | otherwise = retry
     -- RFC 9000 Sec 10.1: the timer restarts on a packet received and
     -- processed successfully, and on the first ack-eliciting packet sent
     -- after that.  A packet that does not decrypt restarts nothing.
@@ -74,7 +105,7 @@ receiver conn = handleLogT logAction body
         writeTVar (connAckElicitingSent conn) False
         touchIdle conn
     loopHandshake = do
-        mrpkt <- recvTimeout
+        mrpkt <- recvTimeout True
         -- Not 'forM_', which would leave each loop a frame to return to.
         case mrpkt of
             Nothing -> return ()
@@ -83,7 +114,7 @@ receiver conn = handleLogT logAction body
                 established <- isConnectionEstablished conn
                 if established then loopEstablished else loopHandshake
     loopEstablished = do
-        mrpkt <- recvTimeout
+        mrpkt <- recvTimeout False
         case mrpkt of
             Nothing -> return ()
             Just rpkt -> do
@@ -123,7 +154,7 @@ receiver conn = handleLogT logAction body
                 loopEstablished
     logAction msg = connDebugLog conn ("debug: receiver: " <> msg)
 
-data Got = Got ReceivedPacket | Expired | Ended
+data Got = Got ReceivedPacket | Expired | HandshakeExpired | Ended
 
 processReceivedPacketHandshake :: Connection -> ReceivedPacket -> IO ()
 processReceivedPacketHandshake conn = void . processReceivedPacketHandshake'' conn
