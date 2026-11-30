@@ -83,6 +83,7 @@ data Dispatch = Dispatch
     , srcTable :: RecvQDict
     , genStatelessReset :: CID -> StatelessResetToken
     , statelessResetRate :: Rate
+    , refusalRate :: Rate
     , connectionThreads :: T.ThreadManager
     , dispatcherThreads :: T.ThreadManager
     -- ^ The threads reading the listening sockets.  They are waited for
@@ -176,6 +177,7 @@ newDispatch ServerConfig{..} = do
         <*> newIORef emptyConnectionDict
         <*> newRecvQDict
         <*> makeGenStatelessReset
+        <*> newRate
         <*> newRate
         <*> T.newThreadManager
         <*> T.newThreadManager
@@ -568,7 +570,9 @@ dispatch
         -- RFC 9000 Sec 5.2.2: "If a server refuses to accept a new
         -- connection, it SHOULD send an Initial packet containing a
         -- CONNECTION_CLOSE frame with error code CONNECTION_REFUSED."
-        refuse = encodeInitialRefusal peerVer sCID dCID >>= send'
+        refuse = do
+            ok <- withinRefusalLimit refusalRate
+            when ok $ encodeInitialRefusal peerVer sCID dCID >>= send'
         accept myAuthCIDs peerAuthCIDs addrValid key = do
             (q, exist) <- lookupInsertRecvQDict srcTable key
             writeRecvQ q $ mkReceivedPacket cpkt tim siz lvl

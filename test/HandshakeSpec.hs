@@ -10,6 +10,7 @@ import Control.Monad
 import qualified Data.ByteString as BS
 import Data.IORef
 import Data.Maybe (listToMaybe)
+import Network.Control (newRate)
 import qualified Network.Socket as NS
 import qualified Network.Socket.ByteString as NSB
 import Network.TLS (Group (..), HandshakeMode13 (..))
@@ -214,6 +215,10 @@ spec = do
                         te == cryptoError TLS.HandshakeFailure
                     | otherwise = False
             testHandshake3 cc1 cc2 sc waitS handshakeFailure
+        it "sends CONNECTION_REFUSED no more than 100 a second" $ do
+            rate <- newRate
+            sent <- replicateM 150 $ withinRefusalLimit rate
+            length (filter id sent) `shouldBe` 100
         -- RFC 9000 Sec 5.2.2: a connection over the limit is refused with
         -- CONNECTION_REFUSED, and one ending makes room for another (#170).
         it "refuses a connection over scMaxConnections" $ do
