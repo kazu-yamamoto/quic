@@ -9,6 +9,7 @@ import qualified Control.Exception as E
 import Control.Monad
 import qualified Data.ByteString as BS
 import Data.IORef
+import Data.Maybe (listToMaybe)
 import qualified Network.Socket as NS
 import qualified Network.Socket.ByteString as NSB
 import Network.TLS (Group (..), HandshakeMode13 (..))
@@ -43,6 +44,30 @@ spec = do
             Timeout.timeout 5000000 (takeMVar var) >>= \r -> case r of
                 Just () -> return ()
                 Nothing -> expectationFailure "server never became ready"
+    describe "handshakes going on" $ do
+        let v4 = addrKey $ NS.SockAddrInet 443 $ NS.tupleToHostAddress (192, 0, 2, 1)
+            v6 a = addrKey $ NS.SockAddrInet6 443 0 (0x20010db8, 0, 0, a) 0
+            admitted = fst
+        it "counts an IPv6 /64 as one address" $
+            v6 1 `shouldBe` v6 2
+        it "counts an IPv4-mapped address as the IPv4 one" $
+            addrKey (NS.SockAddrInet6 443 0 (0, 0, 0xffff, 0xc0000201) 0) `shouldBe` v4
+        it "answers an address not validated with a Retry over either limit" $ do
+            let (a1, hs1) = admitHandshakeWith 2 1 False v4 noHandshakes
+            a1 `shouldBe` Admitted
+            admitted (admitHandshakeWith 2 1 False v4 hs1) `shouldBe` NeedRetry
+            let (_, hs2) = admitHandshakeWith 2 1 False (v6 1) hs1
+            admitted (admitHandshakeWith 2 0 False (v6 9) hs2) `shouldBe` NeedRetry
+        it "refuses a validated address over its own limit only" $ do
+            let (_, hs1) = admitHandshakeWith 1 1 True v4 noHandshakes
+            admitted (admitHandshakeWith 1 1 True v4 hs1) `shouldBe` Refused
+            admitted (admitHandshakeWith 1 1 True (v6 1) hs1) `shouldBe` Admitted
+        it "counts validated and not validated apart" $ do
+            let (_, hs1) = admitHandshakeWith 0 1 False v4 noHandshakes
+            admitted (admitHandshakeWith 0 1 True v4 hs1) `shouldBe` Admitted
+        it "gives the place back" $ do
+            let (_, hs1) = admitHandshakeWith 0 1 False v4 noHandshakes
+            releaseHandshakeWith False v4 hs1 `shouldBe` noHandshakes
     describe "handshake" $ do
         it "can handshake in the normal case" $ do
             let cc = testClientConfig
@@ -214,6 +239,70 @@ spec = do
                     putMVar done ()
                     wait h
                 again 10
+        -- A handshake is held open by a client stalling in its certificate
+        -- hook, while the server waits for its flight.
+        describe "with handshakes held open" $ do
+            let TLS.Credentials credentials = scCredentials sc0
+                certClient stall =
+                    testClientConfig
+                        { ccTlsHooks =
+                            (ccTlsHooks testClientConfig)
+                                { TLS.onCertificateRequest = \_ -> stall >> pure (listToMaybe credentials)
+                                }
+                        }
+                scCert =
+                    sc0
+                        { scWantClientCert = True
+                        , scTlsHooks =
+                            (scTlsHooks sc0)
+                                { TLS.onClientCertificate = const (pure TLS.CertificateUsageAccept)
+                                , TLS.onUnverifiedClientCert = pure True
+                                }
+                        }
+                retried = C.run (certClient (return ())) $ \conn ->
+                    waitEstablished conn >> retry <$> getConnectionInfo conn
+                -- Runs the body with n clients stalled in their handshakes.
+                withStalled sc n body =
+                    E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 5000000) killThread $ \_ -> do
+                        waitS
+                        release <- newEmptyMVar
+                        let go 0 = body
+                            go k = do
+                                started <- newEmptyMVar
+                                let stall = putMVar started () >> readMVar release
+                                withAsync (C.run (certClient stall) waitEstablished) $ \_ -> do
+                                    takeMVar started
+                                    go (k - 1 :: Int)
+                        go n `E.finally` putMVar release ()
+            it "answers with a Retry over scMaxHandshakes" $ do
+                let sc = scCert{scMaxHandshakes = 1, scMaxHandshakesPerAddress = 0}
+                withStalled sc 1 $ retried `shouldReturn` True
+            it "answers with a Retry over scMaxHandshakesPerAddress" $ do
+                let sc = scCert{scMaxHandshakes = 0, scMaxHandshakesPerAddress = 1}
+                withStalled sc 1 $ retried `shouldReturn` True
+            it "refuses a validated address over scMaxHandshakesPerAddress" $ do
+                let sc = scCert{scMaxHandshakes = 0, scMaxHandshakesPerAddress = 1}
+                    refused (TransportErrorIsReceived ConnectionRefused _) = True
+                    refused _ = False
+                withStalled sc 2 $ retried `shouldThrow` refused
+        -- The first connection stays open while the second is made.
+        it "counts a handshake out once it is done" $ do
+            let sc = sc0{scMaxHandshakes = 0, scMaxHandshakesPerAddress = 1}
+                retried = C.run testClientConfig $ \conn ->
+                    waitEstablished conn >> retry <$> getConnectionInfo conn
+            first <- newEmptyMVar
+            done <- newEmptyMVar
+            let holder = C.run testClientConfig $ \conn -> do
+                    waitEstablished conn
+                    putMVar first ()
+                    takeMVar done
+            E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 5000000) killThread $ \_ -> do
+                waitS
+                withAsync holder $ \h -> do
+                    takeMVar first
+                    retried `shouldReturn` False
+                    putMVar done ()
+                    wait h
         it "reconnects with the version a Version Negotiation offers" $ do
             let cc = testClientConfig{ccVersion = Version2, ccVersions = [Version2, Version1]}
                 sc = sc0{scVersions = [Version1]}

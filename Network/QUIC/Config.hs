@@ -211,6 +211,21 @@ data ServerConfig = ServerConfig
     --   would open one more is answered with CONNECTION_REFUSED.  0 or less,
     --   the default being 0, sets no limit; a server open to the Internet
     --   should set one.
+    , scMaxHandshakes :: Int
+    -- ^ How many handshakes may be going on at once before an Initial
+    --   packet from an address not validated yet is answered with a Retry
+    --   instead of a new connection.  0 or less sets no limit.  The default
+    --   is 1000.
+    --
+    --   @since 0.3.26
+    , scMaxHandshakesPerAddress :: Int
+    -- ^ How many handshakes one address, an IPv6 /64 counting as one, may
+    --   have going on at once.  Past it, an Initial packet from an address
+    --   not validated yet is answered with a Retry, and one from a
+    --   validated address is refused.  0 or less sets no limit.  The default
+    --   is 100.
+    --
+    --   @since 0.3.26
     , scSessionManager :: SessionManager
     -- ^ A session manager of TLS 1.3.
     , scDebugLog :: Maybe FilePath
@@ -266,6 +281,8 @@ defaultServerConfig =
         , scWantClientCert = False
         , scRequireRetry = False
         , scMaxConnections = 0
+        , scMaxHandshakes = 1000
+        , scMaxHandshakesPerAddress = 100
         , scSessionManager = noSessionManager
         , scDebugLog = Nothing
         , scTicketLifetime = 7200

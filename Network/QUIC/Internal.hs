@@ -30,6 +30,13 @@ module Network.QUIC.Internal (
     clearDispatch,
     forkCloserOn,
     waitClosers,
+    Handshakes (..),
+    noHandshakes,
+    AddrKey (..),
+    addrKey,
+    Admission (..),
+    admitHandshakeWith,
+    releaseHandshakeWith,
 ) where
 
 import Network.QUIC.Client.Reader (
@@ -58,9 +65,16 @@ import Network.QUIC.Receiver (
 import Network.QUIC.Recovery
 import Network.QUIC.Sender (adjustForRetransmit, sendOutput)
 import Network.QUIC.Server.Reader (
+    Admission (..),
+    AddrKey (..),
+    Handshakes (..),
+    addrKey,
+    admitHandshakeWith,
     clearDispatch,
     deleteRecvQDict,
     forkCloserOn,
+    noHandshakes,
+    releaseHandshakeWith,
     lookupInsertRecvQDict,
     newDispatch,
     newRecvQDict,
