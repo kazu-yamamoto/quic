@@ -1,5 +1,141 @@
 # ChangeLog
 
+## 0.4.0
+
+A major release.  QUIC's 62-bit integers (stream IDs, error codes, byte
+counts) and `Microseconds` are `Int64`.  The connection's threads are
+run under time-manager's thread managers and told to stop rather than
+killed; a server drains its connections for `scShutdownGrace` (5 sec)
+before closing them.  `closeStreamWith` now takes an `STM` action to give
+up waiting for the FIN.  `ResumptionInfo` is no longer `Serialise`: use
+`encodeResumptionInfo` and `decodeResumptionInfo`.  New: `runWith` for a
+client to give up, the `*With` and `*STM` variants of the waits and
+stream operations, `waitServerStoppingSTM`, `setNormalClose`,
+`keepAlive` and `recvDatagramWith`.  It requires time-manager 0.5.3 and
+tls 2.7.  The security fixes of 0.3.26 are included.
+
+* Use Int64 for QUIC's 62-bit integers
+  [#252](https://github.com/kazu-yamamoto/quic/pull/252)
+* Use Int64 for Microseconds and keep timers within an Int
+  [#253](https://github.com/kazu-yamamoto/quic/pull/253)
+* Run the build and the tests on i386 as well
+  [#254](https://github.com/kazu-yamamoto/quic/pull/254)
+* Take tls for the i386 job from its main
+  [#255](https://github.com/kazu-yamamoto/quic/pull/255)
+* Wait for the server's connections in STM, and drop the unused timeout
+  [#257](https://github.com/kazu-yamamoto/quic/pull/257)
+* Let a client give up in STM
+  [#258](https://github.com/kazu-yamamoto/quic/pull/258)
+* Give up a client connection with a result: runGivingUp
+  [#259](https://github.com/kazu-yamamoto/quic/pull/259)
+* Supervise the idle timeout with a watchdog, and keep a connection alive
+  [#260](https://github.com/kazu-yamamoto/quic/pull/260)
+* Build quic-server again: the idle timeout is an Int64
+  [#261](https://github.com/kazu-yamamoto/quic/pull/261)
+* CI: run the i386 container without Docker's seccomp profile
+  [#264](https://github.com/kazu-yamamoto/quic/pull/264)
+* Run the protocol threads and the application under thread managers, not async, and record why the connection ended
+  [#267](https://github.com/kazu-yamamoto/quic/pull/267)
+* setNormalClose: close a normal end with the application's code
+  [#268](https://github.com/kazu-yamamoto/quic/pull/268)
+* Drop a 0-RTT packet the client receives without decrypting it
+  [#270](https://github.com/kazu-yamamoto/quic/pull/270)
+* Let closeStreamWith give up waiting for the FIN
+  [#271](https://github.com/kazu-yamamoto/quic/pull/271)
+* Add recvStreamWith and acceptStreamWith
+  [#272](https://github.com/kazu-yamamoto/quic/pull/272)
+* Let a client give up on its action after a normal close
+  [#273](https://github.com/kazu-yamamoto/quic/pull/273)
+* Wait for a server's closers before run returns
+  [#274](https://github.com/kazu-yamamoto/quic/pull/274)
+* Keep a socket made in rebind from being left to nobody
+  [#275](https://github.com/kazu-yamamoto/quic/pull/275)
+* Drop serialise for tls 2.7
+  [#276](https://github.com/kazu-yamamoto/quic/pull/276)
+* Pin tls to hs-tls 0539aab7
+  [#277](https://github.com/kazu-yamamoto/quic/pull/277)
+* Pin tls to hs-tls 4e0e6f9c
+  [#278](https://github.com/kazu-yamamoto/quic/pull/278)
+* Pin tls to hs-tls 3c317089
+  [#279](https://github.com/kazu-yamamoto/quic/pull/279)
+* Give up the flush, close on cancel, rethrow closer kills
+  [#280](https://github.com/kazu-yamamoto/quic/pull/280)
+* Bind an unconnected client socket when it is made
+  [#281](https://github.com/kazu-yamamoto/quic/pull/281)
+* Tell the server at once of a client's own protocol error
+  [#282](https://github.com/kazu-yamamoto/quic/pull/282)
+* Wait for a server's closers by their PTO, not a fixed 3 sec
+  [#283](https://github.com/kazu-yamamoto/quic/pull/283)
+* util: stop the client and the server cleanly
+  [#284](https://github.com/kazu-yamamoto/quic/pull/284)
+* Add STM and give-up versions of the handshake waits
+  [#285](https://github.com/kazu-yamamoto/quic/pull/285)
+* Let a server drain its connections before closing them
+  [#286](https://github.com/kazu-yamamoto/quic/pull/286)
+* Make scShutdownGrace 5 sec by default
+  [#287](https://github.com/kazu-yamamoto/quic/pull/287)
+* Pin hs-tls 9be7dee2
+  [#288](https://github.com/kazu-yamamoto/quic/pull/288)
+* Export scShutdownGrace from Network.QUIC.Server
+  [#289](https://github.com/kazu-yamamoto/quic/pull/289)
+* Rename runGivingUp to runWith; unify the util programs
+  [#290](https://github.com/kazu-yamamoto/quic/pull/290)
+* Use forkManagedResult of time-manager and pin hs-tls 7034f668
+  [#291](https://github.com/kazu-yamamoto/quic/pull/291)
+* util: print Gave up as the other clients do, and report I/O errors in one line
+  [#292](https://github.com/kazu-yamamoto/quic/pull/292)
+* Address the minor items of audit 4
+  [#293](https://github.com/kazu-yamamoto/quic/pull/293)
+* Security fixes of 0.3.26 for main
+  [#294](https://github.com/kazu-yamamoto/quic/pull/294)
+
+## 0.3.26
+
+Security fixes against unauthenticated peers, reported by Yuqi Qiu and
+Xiang Li, Nankai University (AOSP Lab).  Adds `scMaxHandshakes` and
+`scMaxHandshakesPerAddress`.
+
+* Bound the packets kept until their keys are there
+* Restart the idle timer only on packets that decrypt
+* Give a server's handshake 10 seconds
+* Answer with a Retry or refuse over limits on handshakes going on
+* Limit CONNECTION_REFUSED to 100 a second
+
+## 0.3.25
+
+From the v0.3 branch: main goes on to 0.4, whose types change.  Fixes
+#269, a client decrypting forged 0-RTT packets.  Adds
+`waitAcceptableSTM`, `waitReadableSTM` and `waitFinishedSTM`.
+
+* Give up waiting for a state once the connection is closed
+  [#243](https://github.com/kazu-yamamoto/quic/pull/243)
+* Wake what waits on the connection however it ends
+  [#244](https://github.com/kazu-yamamoto/quic/pull/244)
+* Leave the socket to the connection when the client reader goes idle
+  [#245](https://github.com/kazu-yamamoto/quic/pull/245)
+* Add waitAcceptableSTM and waitReadableSTM
+  [#246](https://github.com/kazu-yamamoto/quic/pull/246)
+* Give the application time to finish once the protocol threads fail
+  [#247](https://github.com/kazu-yamamoto/quic/pull/247)
+* Wait for deadlines in STM instead of System.Timeout
+  [#248](https://github.com/kazu-yamamoto/quic/pull/248)
+* Restart the idle timer on the first ack-eliciting packet sent
+  [#249](https://github.com/kazu-yamamoto/quic/pull/249)
+* Let the protocol threads return when the connection ends
+  [#250](https://github.com/kazu-yamamoto/quic/pull/250)
+* Keep transport parameter keys as the 62-bit integers they are
+  [#251](https://github.com/kazu-yamamoto/quic/pull/251)
+* Export waitFinishedSTM
+  [#256](https://github.com/kazu-yamamoto/quic/pull/256)
+* Take a refused send for loss (part of)
+  [#263](https://github.com/kazu-yamamoto/quic/pull/263)
+* Keep the client reader on receive errors (part of)
+  [#265](https://github.com/kazu-yamamoto/quic/pull/265)
+* Ask the protocol threads to end on the application's failure, rather than cancel them
+  [#266](https://github.com/kazu-yamamoto/quic/pull/266)
+* Drop a 0-RTT packet the client receives without decrypting it
+  [#269](https://github.com/kazu-yamamoto/quic/issues/269)
+
 ## 0.3.24
 
 `sendDatagram` throws `ConnectionIsClosed` for a DATAGRAM too large for a
