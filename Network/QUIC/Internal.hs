@@ -21,6 +21,7 @@ module Network.QUIC.Internal (
     processFrame,
     processReceivedPacket,
     processReceivedPacketHandshake,
+    receiver,
     newRecvQDict,
     lookupInsertRecvQDict,
     deleteRecvQDict,
@@ -50,6 +51,7 @@ import Network.QUIC.Receiver (
     processFrame,
     processReceivedPacket,
     processReceivedPacketHandshake,
+    receiver,
  )
 import Network.QUIC.Recovery
 import Network.QUIC.Sender (adjustForRetransmit, sendOutput)
