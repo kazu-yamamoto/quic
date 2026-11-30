@@ -79,3 +79,12 @@ cryptoBufferSize = 65536
 -- far above anything real and still a bound.
 maxReassFragments :: Int
 maxReassFragments = 1024
+
+----------------------------------------------------------------
+
+-- | How many packets one encryption level keeps until its keys are there.
+--
+-- Reordering around a key change brings a few; a full initial congestion
+-- window of 0-RTT is about a dozen.
+maxPendingPackets :: Int
+maxPendingPackets = 32

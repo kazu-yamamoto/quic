@@ -146,7 +146,8 @@ processReceivedPacketHandshake' conn rpkt = do
     mx <- waitWithin (Microseconds 10000) $ waitEncryptionLevelSTM conn lvl
     case mx of
         Nothing -> do
-            putOffCrypto conn lvl rpkt
+            kept <- putOffCrypto conn lvl rpkt
+            unless kept $ qlogDropped conn (hdr, "too_many_pending" :: String)
             when (isClient conn) $ do
                 lvl' <- getEncryptionLevel conn
                 speedup (connLDCC conn) lvl' ("not decryptable: " <> toLogStr (show lvl))

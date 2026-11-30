@@ -2,7 +2,7 @@
 
 module PacketSpec where
 
-import Control.Monad (forM_)
+import Control.Monad (forM_, replicateM, replicateM_)
 import Data.Bits (shiftR, xor, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
@@ -62,6 +62,23 @@ spec = do
             (PacketIC (CryptPacket _ crypt) lvl _, _) <- decodePacket bin True
             mplain <- decryptCrypt serverConn crypt lvl
             plainPacketNumber <$> mplain `shouldBe` Just 300
+    describe "packets waiting for their keys" $ do
+        let withPacket = do
+                (clientConn, serverConn) <- makeConnections serverConf Version1
+                bin <- packetFrom clientConn (Initial Version1 clientChosenCID (toCID "") "") False
+                (PacketIC cpkt lvl _, _) <- decodePacket bin True
+                tim <- getTimeMicrosecond
+                return (serverConn, mkReceivedPacket cpkt tim (BS.length bin) lvl)
+        it "are kept up to maxPendingPackets" $ do
+            (serverConn, rpkt) <- withPacket
+            kept <- replicateM (maxPendingPackets + 8) $ putOffCrypto serverConn RTT1Level rpkt
+            length (filter id kept) `shouldBe` maxPendingPackets
+        -- Emptied, the queue takes as many again.
+        it "are let go once their keys are there" $ do
+            (serverConn, rpkt) <- withPacket
+            replicateM_ maxPendingPackets $ putOffCrypto serverConn RTT1Level rpkt
+            setEncryptionLevel serverConn RTT1Level
+            putOffCrypto serverConn RTT1Level rpkt `shouldReturn` True
     -- RFC 9000 Sec 12.3: a packet processed already is discarded.
     describe "a duplicated packet" $ do
         it "is processed once" $ do
