@@ -18,7 +18,6 @@ module Network.QUIC.Connection.Migration (
     isMyCIDSeqNumIssued,
     addPeerCID,
     isPeerCIDConsistent,
-    waitPeerCID,
     waitPeerCIDWithin,
     choosePeerCIDForPrivacy,
     setPeerStatelessResetToken,
@@ -155,18 +154,14 @@ choosePeerCIDForPrivacy conn = do
         Nothing -> return ()
         Just ncid -> qlogCIDUpdate conn $ Remote $ cidInfoCID ncid
 
--- | Only for the internal "migration" API
-waitPeerCID :: Connection -> IO CIDInfo
-waitPeerCID conn = do
-    r <- atomically $ waitPeerCIDSTM conn
-    qlogCIDUpdate conn $ Remote $ cidInfoCID r
-    return r
-
--- | 'waitPeerCID', giving up after the time given.
+-- | Waiting for a new peer CID, giving up after the time given.  Only for
+--   the internal "migration" API.
 waitPeerCIDWithin :: Connection -> Microseconds -> IO (Maybe CIDInfo)
 waitPeerCIDWithin conn tmo = do
     mr <- waitWithin tmo $ waitPeerCIDSTM conn
-    forM_ mr $ \r -> qlogCIDUpdate conn $ Remote $ cidInfoCID r
+    case mr of
+        Nothing -> return ()
+        Just r -> qlogCIDUpdate conn $ Remote $ cidInfoCID r
     return mr
 
 waitPeerCIDSTM :: Connection -> STM CIDInfo

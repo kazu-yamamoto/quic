@@ -197,7 +197,7 @@ releasePeerStream conn sid
         | otherwise = Bidirectional
 
 -- | Setting how many bidirectional streams the peer may have open at once,
---   'initialMaxStreamsBidi' to begin with.  A larger number is announced
+--   'Network.QUIC.Internal.initialMaxStreamsBidi' to begin with.  A larger number is announced
 --   at once.  MAX_STREAMS cannot go down (RFC 9000 Sec 4.6), so a smaller
 --   one takes effect as the peer's open streams are closed.
 setMaxBidiStreams :: Connection -> Int64 -> IO ()

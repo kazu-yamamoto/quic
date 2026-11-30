@@ -60,6 +60,7 @@ module Network.QUIC (
     recvDatagram,
     recvDatagramMany,
     recvDatagramSTM,
+    recvDatagramWith,
 
     -- * Information
     ConnectionInfo,

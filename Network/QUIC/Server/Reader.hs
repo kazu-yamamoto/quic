@@ -35,6 +35,7 @@ module Network.QUIC.Server.Reader (
     ServerState (..),
 ) where
 
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.STM
 import qualified Control.Exception as E
 import qualified Control.Monad.STM as STM
@@ -368,6 +369,8 @@ dispatcher d conf stvar forkConnection mysock = do
                 Just e | isClosedSocketError e -> E.throwIO se
                 _ -> do
                     logAction $ "recv again: " <> bhow se
+                    -- An error that persists would otherwise spin.
+                    threadDelay recvRetryDelay
                     safeRecv rcv
 
 ----------------------------------------------------------------

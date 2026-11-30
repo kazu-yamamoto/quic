@@ -3,7 +3,6 @@
 
 module Network.QUIC.Connection.Crypto (
     setEncryptionLevel,
-    waitEncryptionLevel,
     waitEncryptionLevelSTM,
     putOffCrypto,
     --
@@ -57,9 +56,6 @@ setEncryptionLevel Connection{..} lvl = do
 putOffCrypto :: Connection -> EncryptionLevel -> ReceivedPacket -> IO ()
 putOffCrypto Connection{..} lvl rpkt =
     atomically $ modifyTVar' (pendingQ ! lvl) (rpkt :)
-
-waitEncryptionLevel :: Connection -> EncryptionLevel -> IO ()
-waitEncryptionLevel conn = atomically . waitEncryptionLevelSTM conn
 
 waitEncryptionLevelSTM :: Connection -> EncryptionLevel -> STM ()
 waitEncryptionLevelSTM Connection{..} lvl = do

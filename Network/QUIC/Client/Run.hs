@@ -44,6 +44,10 @@ import Network.QUIC.Types
 --   first CONNECTION_CLOSE is sent, and a thread of its own repeats it
 --   for a peer that missed it, for a few PTO.  Until then the socket stays
 --   open, and 'onCloseCompleted', if called, is called from that thread.
+--
+--   With no idle timeout on either side ('maxIdleTimeout' 0 in both
+--   parameters), a server that goes silent is never noticed, and 'run'
+--   can wait for ever: give it a deadline with 'runWith'.
 run :: ClientConfig -> (Connection -> IO a) -> IO a
 run conf client = runRaising conf client retry
 

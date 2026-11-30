@@ -10,6 +10,7 @@ module Network.QUIC.Client.Reader (
     clientSocket,
 ) where
 
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.STM
 import qualified Control.Exception as E
 import qualified Control.Monad.STM as STM
@@ -100,7 +101,11 @@ readerClient retired s0 conn = handleLogUnit logAction $ (`E.finally` leave) $ d
     recvAgain rcv = rcv `E.catch` \e ->
         if isClosedSocketError e
             then E.throwIO e
-            else logAction ("recv again: " <> bhow e) >> recvAgain rcv
+            else do
+                logAction $ "recv again: " <> bhow e
+                -- An error that persists would otherwise spin.
+                threadDelay recvRetryDelay
+                recvAgain rcv
     logAction msg = connDebugLog conn ("debug: readerClient: " <> msg)
     putQ _ (PacketIB BrokenPacket _) = return ()
     putQ t (PacketIV pkt@(VersionNegotiationPacket dCID sCID peerVers)) = do

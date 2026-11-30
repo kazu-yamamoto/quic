@@ -746,7 +746,7 @@ waitFinishedSTM :: Connection -> STM a
 waitFinishedSTM conn = readTVar (connEnd conn) >>= maybe retry throwSTM
 
 -- | Returning once the server this connection belongs to is told to stop
---   ('scInstallShutdownHandler' or 'stop'), to finish what it is doing.
+--   ('scInstallShutdownHandler' or 'Network.QUIC.Server.stop'), to finish what it is doing.
 --   With 'scShutdownGrace', the server waits that long for it before
 --   closing it.  Never returns for a client.
 --
