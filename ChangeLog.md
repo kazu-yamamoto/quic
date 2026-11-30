@@ -2,8 +2,9 @@
 
 ## 0.3.26
 
-Security fixes against unauthenticated peers.  Adds `scMaxHandshakes`
-and `scMaxHandshakesPerAddress`.
+Security fixes against unauthenticated peers, reported by Yuqi Qiu and
+Xiang Li, Nankai University (AOSP Lab).  Adds `scMaxHandshakes` and
+`scMaxHandshakesPerAddress`.
 
 * Bound the packets kept until their keys are there
 * Restart the idle timer only on packets that decrypt
