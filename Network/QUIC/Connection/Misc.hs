@@ -480,8 +480,8 @@ concurrentlyApp conn giveUp protocol app =
     -- Whatever is left after the graces below is killed, as the last
     -- resort, and given 'killedTimeout' to unwind.
     T.withThreadManager killedTimeout $ \mgr -> do
-        ap' <- T.forkManagedWithResult mgr "QUIC protocol" protocol
-        aa <- T.forkManagedWithResult mgr "QUIC application" app
+        ap' <- T.forkManagedResult mgr "QUIC protocol" protocol
+        aa <- T.forkManagedResult mgr "QUIC application" app
         r <-
             atomically $ (Left <$> T.waitManagedSTM ap') `orElse` (Right <$> T.waitManagedSTM aa)
         case r of
@@ -526,7 +526,7 @@ runProtocolThreads conn = runProtocolThreadsWith $ connectionEndCause conn
 -- | 'runProtocolThreads', with what ended the connection first, if known.
 runProtocolThreadsWith :: IO (Maybe E.SomeException) -> [IO ()] -> IO ()
 runProtocolThreadsWith endCause acts = T.withThreadManager killedTimeout $ \mgr -> do
-    as <- mapM (T.forkManagedWithResult mgr "QUIC protocol thread") acts
+    as <- mapM (T.forkManagedResult mgr "QUIC protocol thread") acts
     mfailed <- atomically $ do
         -- The last one first, as when each was in the scope of the one
         -- before: the handshaker, first, fails of what ended the others.
