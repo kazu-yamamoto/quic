@@ -45,7 +45,8 @@ encodePacket conn (PacketOP pkt) = fst   <$> encodePlainPacket conn pkt Nothing
 ----------------------------------------------------------------
 
 encodeVersionNegotiationPacket :: VersionNegotiationPacket -> IO ByteString
-encodeVersionNegotiationPacket (VersionNegotiationPacket dCID sCID vers) = withWriteBuffer maximumQUICHeaderSize $ \wbuf -> do
+-- IDs of up to 255 octets each, as any version may have, and the versions.
+encodeVersionNegotiationPacket (VersionNegotiationPacket dCID sCID vers) = withWriteBuffer defaultQUICPacketSize $ \wbuf -> do
     Flags flags <- versionNegotiationPacketType
     write8 wbuf flags
     -- ver .. sCID

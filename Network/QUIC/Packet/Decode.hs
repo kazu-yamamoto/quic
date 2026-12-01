@@ -4,6 +4,7 @@ module Network.QUIC.Packet.Decode (
     decodePacket,
     decodePackets,
     decodeCryptPackets,
+    decodeLongHeaderInvariants,
     decodeStatelessResetToken,
 ) where
 
@@ -31,6 +32,27 @@ decodeCryptPackets bs0 checkQuicBit = unwrap <$> decodePackets bs0 checkQuicBit
     loop (c, l, s) (PacketIB BrokenPacket siz : xs) = loop (c, l, s + siz) xs
     loop p (_ : xs) = loop p xs
     loop p [] = [p]
+
+-- | The version and connection IDs of a long header packet as RFC 8999
+--   gives them for any version: IDs of up to 255 octets, and no QUIC bit.
+--   For answering a version we do not know with Version Negotiation.
+decodeLongHeaderInvariants :: ByteString -> Maybe (Version, CID, CID)
+decodeLongHeaderInvariants bs0 = do
+    (flags, bs1) <- BS.uncons bs0
+    guard $ isLong flags
+    guard $ BS.length bs1 >= 4
+    let (v, bs2) = BS.splitAt 4 bs1
+        ver = Version $ BS.foldl' (\a w -> a `shiftL` 8 .|. fromIntegral w) 0 v
+    (dCID, bs3) <- cid bs2
+    (sCID, _) <- cid bs3
+    return (ver, dCID, sCID)
+  where
+    cid bs = do
+        (len, rest) <- BS.uncons bs
+        let n = fromIntegral len
+        guard $ BS.length rest >= n
+        let (c, rest') = BS.splitAt n rest
+        return (toCID c, rest')
 
 -- Client uses this.
 decodePackets :: ByteString -> Bool -> IO [PacketI]

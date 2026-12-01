@@ -331,6 +331,18 @@ spec = do
                     retried `shouldReturn` False
                     putMVar done ()
                     wait h
+        it "answers a version it does not know by the invariants alone [Transport 6.1]" $ do
+            -- No QUIC bit, and a Destination Connection ID longer than v1's.
+            let dcid = BS.replicate 21 1
+                scid = BS.replicate 4 2
+                hdr = BS.concat ["\x80\x0a\x0b\x0c\x0d", BS.singleton 21, dcid, BS.singleton 4, scid]
+                datagram n = hdr <> BS.replicate (n - BS.length hdr) 0
+            E.bracket (forkIO $ S.run sc0 $ \_ -> threadDelay 2000000) killThread $ \_ -> do
+                waitS
+                sendRaw (datagram 1199) `shouldReturn` Nothing
+                Just bs <- sendRaw $ datagram 1200
+                decodeLongHeaderInvariants bs
+                    `shouldBe` Just (Negotiation, toCID scid, toCID dcid)
         it "reconnects with the version a Version Negotiation offers" $ do
             let cc = testClientConfig{ccVersion = Version2, ccVersions = [Version2, Version1]}
                 sc = sc0{scVersions = [Version1]}
@@ -383,6 +395,15 @@ sendOversized n = do
     addr : _ <- NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just "15003")
     E.bracket (NS.openSocket addr) NS.close $ \s ->
         replicateM_ n $ NSB.sendTo s (BS.replicate 4000 0) (NS.addrAddress addr)
+
+-- | A datagram to the test server, and its answer if any within a while.
+sendRaw :: BS.ByteString -> IO (Maybe BS.ByteString)
+sendRaw bs = do
+    let hints = NS.defaultHints{NS.addrSocketType = NS.Datagram}
+    addr : _ <- NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just "15003")
+    E.bracket (NS.openSocket addr) NS.close $ \s -> do
+        void $ NSB.sendTo s bs (NS.addrAddress addr)
+        Timeout.timeout 500000 $ NSB.recv s 2048
 
 onE :: IO b -> IO a -> IO a
 onE h b = E.onException b h
