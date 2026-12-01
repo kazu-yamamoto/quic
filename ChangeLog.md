@@ -100,6 +100,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#300](https://github.com/kazu-yamamoto/quic/pull/300)
 * Answer PATH_CHALLENGE in 0-RTT
   [#301](https://github.com/kazu-yamamoto/quic/pull/301)
+* Take only the first Initial's Source CID, and drop long header packets with another
+  [#302](https://github.com/kazu-yamamoto/quic/pull/302)
 
 ## 0.3.26
 

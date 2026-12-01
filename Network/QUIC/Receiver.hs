@@ -194,11 +194,20 @@ processReceivedPacketHandshake' conn rpkt = do
                                 then Just peerVer
                                 else Nothing
                     _ -> return Nothing
+                -- RFC 9000 Sec 7.2: once an Initial has decrypted, a long
+                -- header packet with another Source CID is discarded.
+                mscid <- getServerSCID conn
+                let longHeader = lvl == InitialLevel || lvl == HandshakeLevel
+                    otherSCID = longHeader && maybe False (/= headerPeerCID hdr) mscid
                 case mver of
                     -- RFC 9368 Sec 4: only a version we offered.
                     Just peerVer
                         | peerVer `notElem` otherVersions (origVersionInfo conn) -> do
                             qlogDropped conn (hdr, "unoffered_version" :: String)
+                            return False
+                    _
+                        | otherSCID -> do
+                            qlogDropped conn (hdr, "different_scid" :: String)
                             return False
                     _ -> do
                         dcid <- getClientDstCID conn
@@ -218,13 +227,15 @@ processReceivedPacketHandshake' conn rpkt = do
                                     initializeCoder conn InitialLevel $
                                         initialSecrets peerVer dcid
                                     qlogDebug conn $ Debug "Version changed"
-                            when (lvl == InitialLevel) $ do
+                            -- Only the first Initial's Source CID is taken.
+                            when (lvl == InitialLevel && isNothing mscid) $ do
                                 peercid <- getPeerCID conn
                                 let newPeerCID = headerPeerCID hdr
                                 when (peercid /= newPeerCID) $
                                     resetPeerCID conn newPeerCID
                                 setPeerAuthCIDs conn $ \auth ->
                                     auth{initSrcCID = Just newPeerCID}
+                                setServerSCID conn newPeerCID
                         processDecrypted conn Nothing rpkt mplain
             | otherwise -> do
                 mplain <- decryptReceived conn rpkt $ decryptCrypt conn crypt lvl

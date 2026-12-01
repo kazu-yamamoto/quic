@@ -7,6 +7,8 @@ module Network.QUIC.Connection.Role (
     getResumptionInfo,
     setRetried,
     getRetried,
+    setServerSCID,
+    getServerSCID,
     setIncompatibleVN,
     getIncompatibleVN,
     setResumptionSession,
@@ -61,6 +63,17 @@ setRetried conn@Connection{..} r
             { resumptionInfo = (resumptionInfo ci){resumptionRetry = r}
             }
     | otherwise = atomicModifyIORef'' roleInfo $ \si -> si{askRetry = r}
+
+-- | The server's Source CID, once the first Initial from it decrypted.
+setServerSCID :: Connection -> CID -> IO ()
+setServerSCID conn@Connection{..} cid
+    | isClient conn = atomicModifyIORef'' roleInfo $ \ci -> ci{serverSCID = Just cid}
+    | otherwise = return ()
+
+getServerSCID :: Connection -> IO (Maybe CID)
+getServerSCID conn@Connection{..}
+    | isClient conn = serverSCID <$> readIORef roleInfo
+    | otherwise = return Nothing
 
 getRetried :: Connection -> IO Bool
 getRetried conn@Connection{..}

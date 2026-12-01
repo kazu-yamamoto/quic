@@ -59,6 +59,8 @@ data RoleInfo
         , resumptionInfo :: ResumptionInfo
         , incompatibleVN :: Bool
         , sockConnected :: Bool
+        , serverSCID :: Maybe CID
+        -- ^ The Source CID of the first Initial that decrypted
         }
     | ServerInfo
         { tokenManager :: ~CT.TokenManager
@@ -76,6 +78,7 @@ defaultClientRoleInfo =
         , resumptionInfo = defaultResumptionInfo
         , incompatibleVN = False
         , sockConnected = False
+        , serverSCID = Nothing
         }
 
 defaultServerRoleInfo :: RoleInfo
