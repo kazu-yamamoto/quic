@@ -90,6 +90,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#294](https://github.com/kazu-yamamoto/quic/pull/294)
 * Check the server's handshake deadline before taking a packet
   [#295](https://github.com/kazu-yamamoto/quic/pull/295)
+* util: on Windows, the second Ctrl-C throws UserInterrupt, which main turns into exit 1
+  [#296](https://github.com/kazu-yamamoto/quic/pull/296)
 
 ## 0.3.26
 
