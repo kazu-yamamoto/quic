@@ -420,9 +420,21 @@ dispatcher d conf stvar forkConnection mysock = do
                 -- that discards what it is given.  Whatever a peer could find
                 -- that raises in here would be one datagram against the whole
                 -- server, from any address, before any handshake.
-                handleLogUnit logAction $ do
-                    cpckts <- decodeCryptPackets bs (not quicBit)
-                    mapM_ switch cpckts
+                handleLogUnit logAction $ case decodeLongHeaderInvariants bs of
+                    -- RFC 9000 Sec 6.1: a version we do not know, in a
+                    -- datagram large enough to start a connection with.
+                    Just (peerVer, dCID, sCID)
+                        | peerVer /= Negotiation && peerVer `notElem` scVersions conf ->
+                            when (bytes >= defaultQUICPacketSize) $ do
+                                let offerVersions
+                                        | peerVer == GreasingVersion = GreasingVersion2 : scVersions conf
+                                        | otherwise = GreasingVersion : scVersions conf
+                                encodeVersionNegotiationPacket
+                                    (VersionNegotiationPacket sCID dCID offerVersions)
+                                    >>= send'
+                    _ -> do
+                        cpckts <- decodeCryptPackets bs (not quicBit)
+                        mapM_ switch cpckts
                 loop
 
     stopped = do
@@ -483,14 +495,6 @@ dispatch
     (cpkt@(CryptPacket (Initial peerVer dCID sCID token) _), lvl, siz)
         | bytes < defaultQUICPacketSize = do
             logAction $ "too small " <> bhow bytes <> ", " <> bhow peersa
-        | peerVer `notElem` myVersions = do
-            let offerVersions
-                    | peerVer == GreasingVersion = GreasingVersion2 : myVersions
-                    | otherwise = GreasingVersion : myVersions
-            bss <-
-                encodeVersionNegotiationPacket $
-                    VersionNegotiationPacket sCID dCID offerVersions
-            send' bss
         | token == "" = do
             mconn <- lookupConnectionDict dstTable dCID
             case mconn of

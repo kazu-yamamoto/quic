@@ -4,6 +4,7 @@
 module HandshakeSpec where
 
 import Control.Concurrent
+import Control.Concurrent.STM (check, readTVar, registerDelay)
 import Control.Concurrent.Async (wait, withAsync)
 import qualified Control.Exception as E
 import Control.Monad
@@ -331,6 +332,23 @@ spec = do
                     retried `shouldReturn` False
                     putMVar done ()
                     wait h
+        it "answers a version it does not know by the invariants alone [Transport 6.1]" $ do
+            -- No QUIC bit, and a Destination Connection ID longer than v1's.
+            -- The datagram too small to answer goes first, with a Source
+            -- Connection ID of its own: the one answer must be the other's.
+            -- No receive waits for an answer that does not come, which a
+            -- timeout does not end on Windows.
+            let dcid = BS.replicate 21 1
+                datagram scid n =
+                    let hdr = BS.concat ["\x80\x0a\x0b\x0c\x0d", BS.singleton 21, dcid, BS.singleton 4, scid]
+                     in hdr <> BS.replicate (n - BS.length hdr) 0
+                small = BS.replicate 4 2
+                large = BS.replicate 4 3
+            E.bracket (forkIO $ S.run sc0 $ \_ -> threadDelay 2000000) killThread $ \_ -> do
+                waitS
+                bs <- sendRaw [datagram small 1199, datagram large 1200]
+                decodeLongHeaderInvariants bs
+                    `shouldBe` Just (Negotiation, toCID large, toCID dcid)
         it "reconnects with the version a Version Negotiation offers" $ do
             let cc = testClientConfig{ccVersion = Version2, ccVersions = [Version2, Version1]}
                 sc = sc0{scVersions = [Version1]}
@@ -383,6 +401,24 @@ sendOversized n = do
     addr : _ <- NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just "15003")
     E.bracket (NS.openSocket addr) NS.close $ \s ->
         replicateM_ n $ NSB.sendTo s (BS.replicate 4000 0) (NS.addrAddress addr)
+
+-- | Datagrams to the test server from one socket, and the first answer.
+--   Sent again until one comes: on Windows, the last test's server can
+--   still hold the port for a while, and take them.  'recvFromWith' gives
+--   up where a timeout around a receive does not on Windows.
+sendRaw :: [BS.ByteString] -> IO BS.ByteString
+sendRaw bss = do
+    let hints = NS.defaultHints{NS.addrSocketType = NS.Datagram}
+    addr : _ <- NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just "15003")
+    E.bracket (NS.openSocket addr) NS.close $ \s -> do
+        let try' :: Int -> IO BS.ByteString
+            try' 0 = fail "no answer"
+            try' n = do
+                mapM_ (\bs -> NSB.sendTo s bs (NS.addrAddress addr)) bss
+                expired <- registerDelay 250000
+                r <- NSB.recvFromWith s 2048 (readTVar expired >>= check)
+                either (\_ -> try' (n - 1)) (return . fst) r
+        try' 40
 
 onE :: IO b -> IO a -> IO a
 onE h b = E.onException b h

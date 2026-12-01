@@ -10,6 +10,7 @@ module Network.QUIC.Packet (
     decodePacket,
     decodePackets,
     decodeCryptPackets,
+    decodeLongHeaderInvariants,
     decryptCrypt,
     decryptCryptWithKeys,
     decodeStatelessResetToken,
