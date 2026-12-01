@@ -102,6 +102,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#301](https://github.com/kazu-yamamoto/quic/pull/301)
 * Take only the first Initial's Source CID, and drop long header packets with another
   [#302](https://github.com/kazu-yamamoto/quic/pull/302)
+* Use a monotonic clock for timers, keeping the wall clock for tokens and qlog's reference_time
+  [#303](https://github.com/kazu-yamamoto/quic/pull/303)
 
 ## 0.3.26
 
