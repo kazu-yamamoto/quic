@@ -88,6 +88,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#293](https://github.com/kazu-yamamoto/quic/pull/293)
 * Security fixes of 0.3.26 for main
   [#294](https://github.com/kazu-yamamoto/quic/pull/294)
+* Check the server's handshake deadline before taking a packet
+  [#295](https://github.com/kazu-yamamoto/quic/pull/295)
 
 ## 0.3.26
 
