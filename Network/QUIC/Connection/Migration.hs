@@ -180,9 +180,9 @@ waitPeerCIDSTM conn@Connection{..} = do
 pickPeerCID :: Connection -> STM (Maybe CIDInfo)
 pickPeerCID Connection{..} = do
     db <- readTVar peerCIDDB
+    -- The next one there is: n + 1 may have been retired, or not arrived yet.
     let n = cidInfoSeq $ usedCIDInfo db
-        mcidinfo = IntMap.lookup (n + 1) $ cidInfos db
-    return mcidinfo
+    return $ snd <$> IntMap.lookupGT n (cidInfos db)
 
 setPeerCID :: Connection -> CIDInfo -> Bool -> STM ()
 setPeerCID Connection{..} cidInfo pri =

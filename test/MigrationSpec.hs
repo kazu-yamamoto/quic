@@ -64,6 +64,11 @@ spec = do
             (_, serverConn) <- makeConnections serverConf Version1
             addPeerCIDAndRetire serverConn (info 1) 1 `shouldReturn` Just [0]
             getPeerCID serverConn `shouldReturn` cid 1
+        it "moves past a sequence number not there" $ do
+            (_, serverConn) <- makeConnections serverConf Version1
+            addPeerCIDAndRetire serverConn (info 2) 0 `shouldReturn` Just []
+            choosePeerCIDForPrivacy serverConn
+            getPeerCID serverConn `shouldReturn` cid 2
         it "lets a CID exceed the limit when the excess is retired" $ do
             (_, serverConn) <- makeConnections serverConf Version1
             let lim = activeConnectionIdLimit $ getMyParameters serverConn
