@@ -128,6 +128,10 @@ spec = do
             let cc = testClientConfig
                 sc = sc0{scUse0RTT = True}
             testHandshake2 cc sc waitS (FullHandshake, RTT0) True
+        it "answers PATH_CHALLENGE in 0-RTT [Transport 12.4]" $ do
+            let sc = sc0{scUse0RTT = True}
+                through res = return res
+            testHandshake2With' through challengeIn0RTT testClientConfig sc waitS (FullHandshake, RTT0) True
         it "can do 0-RTT with ResumptionInfo encoded and decoded" $ do
             let cc = testClientConfig
                 sc = sc0{scUse0RTT = True}
@@ -531,7 +535,19 @@ testHandshake2With
     -> (HandshakeMode13, HandshakeMode13)
     -> Bool
     -> IO ()
-testHandshake2With through cc1 sc waitS (mode1, mode2) use0RTT = do
+testHandshake2With through = testHandshake2With' through (\_ -> return ())
+
+-- | 'testHandshake2With', running the action first on the second connection.
+testHandshake2With'
+    :: (ResumptionInfo -> IO ResumptionInfo)
+    -> (Connection -> IO ())
+    -> ClientConfig
+    -> ServerConfig
+    -> IO ()
+    -> (HandshakeMode13, HandshakeMode13)
+    -> Bool
+    -> IO ()
+testHandshake2With' through early cc1 sc waitS (mode1, mode2) use0RTT = do
     mvar <- newEmptyMVar
     E.bracket (forkIO $ server mvar) killThread $ \_ -> client mvar
   where
@@ -549,7 +565,7 @@ testHandshake2With through cc1 sc waitS (mode1, mode2) use0RTT = do
                     { ccResumption = res
                     , ccUse0RTT = use0RTT
                     }
-        void $ runClient cc2 mode2 $ query "second"
+        void $ runClient cc2 mode2 $ \conn -> early conn >> query "second" conn
         takeMVar mvar
     server mvar = S.run sc serv
       where
@@ -707,6 +723,11 @@ testLowered0RTT cc1 sc waitS lower = do
     -- The hundred streams 'resumeFrom' allows, lowered.
     sc2 = lower sc{scParameters = (scParameters sc){initialMaxStreamsBidi = 100}}
     serv conn = forever $ void $ acceptStream conn
+
+-- | Sent before the handshake is over, so in 0-RTT.
+challengeIn0RTT :: Connection -> IO ()
+challengeIn0RTT conn =
+    sendFrames conn RTT0Level [PathChallenge (PathData "\x01\x02\x03\x04\x05\x06\x07\x08")]
 
 doubleHandshakeDone :: EncryptionLevel -> Plain -> Plain
 doubleHandshakeDone _ plain = plain{plainFrames = concatMap twice $ plainFrames plain}

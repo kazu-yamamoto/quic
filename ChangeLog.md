@@ -98,6 +98,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#299](https://github.com/kazu-yamamoto/quic/pull/299)
 * Take a repeated HANDSHAKE_DONE once
   [#300](https://github.com/kazu-yamamoto/quic/pull/300)
+* Answer PATH_CHALLENGE in 0-RTT
+  [#301](https://github.com/kazu-yamamoto/quic/pull/301)
 
 ## 0.3.26
 
