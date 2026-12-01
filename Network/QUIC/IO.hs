@@ -439,6 +439,8 @@ recvDatagramMany :: Connection -> IO [ByteString]
 recvDatagramMany = atomically . flushDatagramQSTM . connRecvDatagramQ
 
 -- | Receiving a DATAGRAM frame in STM.
+--
+--   @since 0.3.10
 recvDatagramSTM :: Connection -> STM ByteString
 recvDatagramSTM conn = readDatagramQSTM (connRecvDatagramQ conn) `orElse` waitFinishedSTM conn
 
