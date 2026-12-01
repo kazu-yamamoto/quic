@@ -191,6 +191,13 @@ spec = do
                 waitS
                 C.run testClientConfig (\_ -> threadDelay 1000000)
                     `shouldThrow` frameEncodingErrorSent
+        it "MUST send TRANSPORT_PARAMETER_ERROR on retry_source_connection_id without a Retry [Transport 7.3]" $ do
+            let withRetrySrc p = p{retrySourceConnectionId = Just $ toCID "\x01\x02\x03\x04"}
+                sc = sc0{scHooks = (scHooks sc0){onTransportParametersCreated = withRetrySrc}}
+            E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 2000000) killThread $ \_ -> do
+                waitS
+                C.run testClientConfig (\_ -> threadDelay 1000000)
+                    `shouldThrow` transportParameterErrorSent
         it "sends 0-RTT data without waiting for the handshake" $ do
             let sc = sc0{scUse0RTT = True}
             test0RTTSendsEarly sc waitS
@@ -698,6 +705,10 @@ emptyNewToken _ plain = plain{plainFrames = map empty $ plainFrames plain}
 frameEncodingErrorSent :: QUICException -> Bool
 frameEncodingErrorSent (TransportErrorIsSent FrameEncodingError _) = True
 frameEncodingErrorSent _ = False
+
+transportParameterErrorSent :: QUICException -> Bool
+transportParameterErrorSent (TransportErrorIsSent TransportParameterError _) = True
+transportParameterErrorSent _ = False
 
 protocolViolation :: QUICException -> Bool
 protocolViolation (TransportErrorIsSent ProtocolViolation _) = True
