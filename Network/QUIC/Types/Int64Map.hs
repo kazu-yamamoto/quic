@@ -18,6 +18,7 @@ module Network.QUIC.Types.Int64Map (
     keys,
     toList,
     lookupMin,
+    lookupGT,
     foldrWithKey,
     partitionWithKey,
     split,
@@ -90,6 +91,9 @@ toList (Int64Map m) = [(unkey k, v) | (k, v) <- M.toList m]
 
 lookupMin :: Int64Map a -> Maybe (Int64, a)
 lookupMin (Int64Map m) = (\(k, v) -> (unkey k, v)) <$> M.lookupMin m
+
+lookupGT :: Int64 -> Int64Map a -> Maybe (Int64, a)
+lookupGT k (Int64Map m) = (\(k', v) -> (unkey k', v)) <$> M.lookupGT (key k) m
 
 foldrWithKey :: (Int64 -> a -> b -> b) -> b -> Int64Map a -> b
 foldrWithKey f z (Int64Map m) = M.foldrWithKey (f . unkey) z m
