@@ -86,7 +86,8 @@ receiver' conn active sendCounted hsExpired = handleLogT logAction body
             _ -> return Nothing
     ended = Ended <$ connectionEndedSTM conn
     -- Not once the handshake is over: this loop learns that only from the
-    -- next packet, which an idle peer may not send.
+    -- next packet, which an idle peer may not send.  Waited on before the
+    -- packet: a peer keeping the queue full would otherwise never meet it.
     handshakeOver inHandshake
         | inHandshake = do
             readTVar hsExpired >>= STM.check
@@ -103,7 +104,7 @@ receiver' conn active sendCounted hsExpired = handleLogT logAction body
         atomically $ writeTVar (connAckElicitingSent conn) False
     waitIdle inHandshake Nothing =
         atomically $
-            ended `orElse` (Got <$> connRecv conn) `orElse` handshakeOver inHandshake
+            ended `orElse` handshakeOver inHandshake `orElse` (Got <$> connRecv conn)
     waitIdle inHandshake mito@(Just us) = do
         sent <- readTVarIO $ connAckElicitingSent conn
         counted <- readIORef sendCounted
@@ -118,9 +119,9 @@ receiver' conn active sendCounted hsExpired = handleLogT logAction body
         r <-
             atomically $
                 ended
+                    `orElse` handshakeOver inHandshake
                     `orElse` (Got <$> connRecv conn)
                     `orElse` (Restarted <$ restarted)
-                    `orElse` handshakeOver inHandshake
                     `orElse` (Expired <$ (readTVar expired >>= STM.check))
         case r of
             Restarted -> waitIdle inHandshake mito
