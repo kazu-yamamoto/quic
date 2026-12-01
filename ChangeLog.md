@@ -1,5 +1,13 @@
 # ChangeLog
 
+## 0.3.27
+
+A fix for the 0.3.26 handshake timeout, which a peer that kept sending
+packets never met.
+
+* Check the server's handshake deadline before taking a packet
+  [#298](https://github.com/kazu-yamamoto/quic/pull/298)
+
 ## 0.3.26
 
 Security fixes against unauthenticated peers, reported by Yuqi Qiu and
