@@ -236,8 +236,6 @@ runAll
 runAll dispatch conf forkConn =
     mapM_ $ runDispatcher dispatch conf (serverState dispatch) forkConn
 
--- Typically, ConnectionIsClosed breaks acceptStream.
--- And the exception should be ignored.
 -- | What a connection's thread gives back when it ends, run by
 --   'spawnConnection'.
 serverDone :: Dispatch -> Accept -> IO ()
@@ -247,6 +245,8 @@ serverDone dispatch acc = do
     accHandshakeOver acc
     releaseConnection dispatch
 
+-- Typically, ConnectionIsClosed breaks acceptStream.
+-- And the exception should be ignored.
 runServer
     :: ServerConfig
     -> (Connection -> IO ())

@@ -236,13 +236,12 @@ liveConnections Dispatch{..} = do
 -- | Running a connection on a thread of its own, counted from before the
 --   fork.  'dstTable' cannot say when the last of them is done: a
 --   connection leaves it a second after it ends, and it is in there under
---   several keys.
--- | A connection's thread, with what is to be done once it ends whatever
---   way it ends: put in place before the thread runs, so that a thread
---   stopped at once still gives back what was taken for it.
+--   several keys.  What is to be done once it ends, whatever way it ends,
+--   is put in place before the thread runs, so that a thread stopped at
+--   once still gives back what was taken for it.
 spawnConnection :: Dispatch -> IO () -> IO () -> IO ()
-spawnConnection Dispatch{..} body final =
-    void $ T.forkManagedFinally connectionThreads "QUIC connection" body final
+spawnConnection Dispatch{..} =
+    T.forkManagedFinally connectionThreads "QUIC connection"
 
 -- | Counting a connection in, unless there are 'scMaxConnections' already.
 reserveConnection :: Dispatch -> Int -> IO Bool

@@ -346,9 +346,11 @@ type QLogger = QlogMsg -> IO ()
 newQlogger :: TimeMicrosecond -> ByteString -> CID -> FastLogger -> IO QLogger
 newQlogger base rl ocid fastLogger = do
     let ocid' = toLogStr $ enc16 $ fromCID ocid
-    -- The epoch's milliseconds by the wall clock; 'base' is monotonic.
+    -- The wall clock at 'base', which is monotonic and can be a while ago:
+    -- the events are timed from it.
     UnixTime (CTime s) u <- getUnixTime
-    let (m, us) = (fromIntegral s * 1000000 + fromIntegral u :: Int64) `divMod` 1000
+    Microseconds since <- getElapsedTimeMicrosecond base
+    let (m, us) = (fromIntegral s * 1000000 + fromIntegral u - since :: Int64) `divMod` 1000
         refTime = toLogStr (show m ++ "." ++ printf "%03d" us)
     dropIfUnwritable $
         fastLogger $
