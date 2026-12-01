@@ -60,11 +60,13 @@ receiverWith conn hsExpired = handleLogT logAction body
     recvTimeout inHandshake = do
         -- The idle timer is the connection's watchdog, waited for beside
         -- the packet.
+        -- The handshake's deadline comes before the packet: a peer that
+        -- keeps the queue full would otherwise never meet it.
         got <-
             atomically $
                 (Ended <$ connectionEndedSTM conn)
-                    `orElse` (Got <$> connRecv conn)
                     `orElse` handshakeOver inHandshake
+                    `orElse` (Got <$> connRecv conn)
                     `orElse` (Expired <$ timedOutSTM (connIdle conn))
         case got of
             HandshakeExpired -> do
