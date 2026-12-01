@@ -108,6 +108,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#304](https://github.com/kazu-yamamoto/quic/pull/304)
 * Take the next peer CID there is, not only n + 1
   [#305](https://github.com/kazu-yamamoto/quic/pull/305)
+* Answer Version Negotiation by the invariants, for any long header packet of an unknown version
+  [#306](https://github.com/kazu-yamamoto/quic/pull/306)
 
 ## 0.3.26
 
