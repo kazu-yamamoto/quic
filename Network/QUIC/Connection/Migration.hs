@@ -154,11 +154,14 @@ choosePeerCIDForPrivacy conn = do
         Nothing -> return ()
         Just ncid -> qlogCIDUpdate conn $ Remote $ cidInfoCID ncid
 
--- | Waiting for a new peer CID, giving up after the time given.  Only for
---   the internal "migration" API.
+-- | Waiting for a new peer CID, giving up after the time given or once
+--   the connection has ended.  Only for the internal "migration" API.
 waitPeerCIDWithin :: Connection -> Microseconds -> IO (Maybe CIDInfo)
 waitPeerCIDWithin conn tmo = do
-    mr <- waitWithin tmo $ waitPeerCIDSTM conn
+    mmr <-
+        waitWithin tmo $
+            (Just <$> waitPeerCIDSTM conn) `orElse` (Nothing <$ connectionEndedSTM conn)
+    let mr = join mmr
     case mr of
         Nothing -> return ()
         Just r -> qlogCIDUpdate conn $ Remote $ cidInfoCID r
