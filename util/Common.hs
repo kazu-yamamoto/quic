@@ -107,6 +107,11 @@ exitError msg = do
     exitWith $ ExitFailure 1
 
 -- | Reporting an I/O error, a refused connection or a port in use, in one
---   line rather than as an uncaught exception.
+--   line rather than as an uncaught exception.  The second Ctrl-C on
+--   Windows, thrown by "Signal" as 'E.UserInterrupt', exits with 1 too.
 reportingIOErrors :: IO a -> IO a
-reportingIOErrors = E.handle $ \e -> exitError $ show (e :: E.IOException)
+reportingIOErrors =
+    E.handleJust interrupt (\_ -> exitWith $ ExitFailure 1)
+        . E.handle (\e -> exitError $ show (e :: E.IOException))
+  where
+    interrupt e = if e == E.UserInterrupt then Just () else Nothing
