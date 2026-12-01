@@ -25,6 +25,8 @@ import qualified Data.ByteString as BS
 
 import qualified Data.ByteString.Short as Short
 import Data.List (intersperse)
+import Data.UnixTime
+import Foreign.C.Types (CTime (..))
 import System.Log.FastLogger
 import Text.Printf
 
@@ -344,6 +346,10 @@ type QLogger = QlogMsg -> IO ()
 newQlogger :: TimeMicrosecond -> ByteString -> CID -> FastLogger -> IO QLogger
 newQlogger base rl ocid fastLogger = do
     let ocid' = toLogStr $ enc16 $ fromCID ocid
+    -- The epoch's milliseconds by the wall clock; 'base' is monotonic.
+    UnixTime (CTime s) u <- getUnixTime
+    let (m, us) = (fromIntegral s * 1000000 + fromIntegral u :: Int64) `divMod` 1000
+        refTime = toLogStr (show m ++ "." ++ printf "%03d" us)
     dropIfUnwritable $
         fastLogger $
             "{\"qlog_format\":\"NDJSON\",\"qlog_version\":\"draft-02\",\"title\":\"Haskell quic qlog\",\"trace\":{\"vantage_point\":{\"type\":\""
@@ -353,7 +359,7 @@ newQlogger base rl ocid fastLogger = do
                 <> "\",\"group_id\":\""
                 <> ocid'
                 <> "\",\"reference_time\":"
-                <> swtim base timeMicrosecond0
+                <> refTime
                 <> "}}}\n"
     let qlogger qmsg = do
             let msg = toLogStrTime qmsg base

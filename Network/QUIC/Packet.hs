@@ -39,6 +39,7 @@ module Network.QUIC.Packet (
     isTokenAddress,
     generateToken,
     generateRetryToken,
+    getTokenAge,
     encryptToken,
     decryptToken,
 ) where

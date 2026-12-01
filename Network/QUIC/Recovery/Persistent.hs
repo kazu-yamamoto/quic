@@ -11,7 +11,6 @@ module Network.QUIC.Recovery.Persistent (
 
 import Data.Sequence (Seq, ViewL (..))
 import qualified Data.Sequence as Seq
-import Data.UnixTime
 
 import Network.QUIC.Imports
 import Network.QUIC.Recovery.Constants
@@ -48,11 +47,9 @@ inPersistentCongestion ldcc@LDCC{..} lostPackets = do
         Just duration -> do
             rtt <- readIORef recoveryRTT
             let pto = calcPTO rtt Nothing
-                Microseconds congestionPeriod = kPersistentCongestionThreshold pto
-                threshold = microSecondsToUnixDiffTime congestionPeriod
-            return (duration > threshold)
+            return (duration > kPersistentCongestionThreshold pto)
 
-findDuration :: Seq SentPacket -> PacketNumber -> Maybe UnixDiffTime
+findDuration :: Seq SentPacket -> PacketNumber -> Maybe Microseconds
 findDuration pkts0 pn = leftEdge pkts0 Nothing
   where
     leftEdge pkts mdiff = case Seq.viewl pkts' of
@@ -60,7 +57,7 @@ findDuration pkts0 pn = leftEdge pkts0 Nothing
         l :< pkts'' -> case rightEdge (spPacketNumber l) pkts'' Nothing of
             (Nothing, pkts''') -> leftEdge pkts''' mdiff
             (Just r, pkts''') ->
-                let diff' = spTimeSent r `diffUnixTime` spTimeSent l
+                let diff' = elapsedTimeMicrosecond (spTimeSent r) (spTimeSent l)
                  in case mdiff of
                         Nothing -> leftEdge pkts''' $ Just diff'
                         Just diff
