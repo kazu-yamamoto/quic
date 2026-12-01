@@ -6,6 +6,7 @@ module Network.QUIC.Packet.Token (
     isTokenAddress,
     generateToken,
     generateRetryToken,
+    getTokenAge,
     encryptToken,
     decryptToken,
 ) where
@@ -30,7 +31,8 @@ import Network.QUIC.Types
 data CryptoToken = CryptoToken
     { tokenQUICVersion :: Version
     , tokenLifeTime :: Word32
-    , tokenCreatedTime :: TimeMicrosecond
+    , tokenCreatedTime :: UnixTime
+    -- ^ The wall clock: tokens outlive the process that wrote them
     , tokenCIDs :: Maybe (CID, CID, CID) -- local, remote, orig local
     , tokenAddress :: ByteString
     -- ^ The address the token was issued to, as 'addressForToken' writes it
@@ -72,13 +74,13 @@ addressForToken _ = BS.empty
 
 generateToken :: Version -> Int -> SockAddr -> IO CryptoToken
 generateToken ver life sa = do
-    t <- getTimeMicrosecond
+    t <- getUnixTime
     return $ CryptoToken ver (fromIntegral life) t Nothing $ addressForToken sa
 
 generateRetryToken
     :: Version -> Int -> CID -> CID -> CID -> SockAddr -> IO CryptoToken
 generateRetryToken ver life l r o sa = do
-    t <- getTimeMicrosecond
+    t <- getUnixTime
     return $
         CryptoToken ver (fromIntegral life) t (Just (l, r, o)) $
             addressForToken sa
@@ -133,3 +135,10 @@ decodeCryptoToken = runParser $ do
 
 tokenFormat :: Word8
 tokenFormat = 1
+
+-- | How long ago the token was created, by the wall clock.
+getTokenAge :: CryptoToken -> IO Microseconds
+getTokenAge CryptoToken{..} = do
+    now <- getUnixTime
+    let UnixDiffTime (CTime s) u = now `diffUnixTime` tokenCreatedTime
+    return $ Microseconds $ fromIntegral s * 1000000 + fromIntegral u

@@ -650,11 +650,11 @@ dispatch
                         }
             pushToAcceptQ myAuthCIDs peerAuthCIDs True
         pushToAcceptRetried _ = return ()
-        isTokenFresh (CryptoToken _ life etim _ _) = do
-            diff <- getElapsedTimeMicrosecond etim
+        isTokenFresh ct@(CryptoToken _ life _ _ _) = do
+            diff <- getTokenAge ct
             return $ diff <= Microseconds (fromIntegral life * 1000000)
-        isRetryTokenValid ct@(CryptoToken _tver life etim (Just (l, r, _)) _) = do
-            diff <- getElapsedTimeMicrosecond etim
+        isRetryTokenValid ct@(CryptoToken _tver life _ (Just (l, r, _)) _) = do
+            diff <- getTokenAge ct
             return $
                 diff <= Microseconds (fromIntegral life * 1000000)
                     && dCID == l

@@ -5,7 +5,7 @@ module Network.QUIC.Types.Time (
     Microseconds (..),
     milliToMicro,
     microToMilli,
-    TimeMicrosecond,
+    TimeMicrosecond (..),
     timeMicrosecond0,
     getTimeMicrosecond,
     getElapsedTimeMicrosecond,
@@ -17,8 +17,7 @@ module Network.QUIC.Types.Time (
     toDelay,
 ) where
 
-import Data.UnixTime
-import Foreign.C.Types (CTime (..))
+import GHC.Clock (getMonotonicTimeNSec)
 
 import Network.QUIC.Imports
 
@@ -42,15 +41,17 @@ microToMilli (Microseconds n) = Milliseconds (n `div` 1000)
 
 ----------------------------------------------------------------
 
-type TimeMicrosecond = UnixTime
+-- | A point in time, in microseconds of a monotonic clock: the wall clock
+--   can be set back or forward, and timers on it with it.
+newtype TimeMicrosecond = TimeMicrosecond Int64 deriving (Eq, Ord, Show)
 
-timeMicrosecond0 :: UnixTime
-timeMicrosecond0 = UnixTime 0 0
+timeMicrosecond0 :: TimeMicrosecond
+timeMicrosecond0 = TimeMicrosecond 0
 
 ----------------------------------------------------------------
 
 getTimeMicrosecond :: IO TimeMicrosecond
-getTimeMicrosecond = getUnixTime
+getTimeMicrosecond = TimeMicrosecond . fromIntegral . (`div` 1000) <$> getMonotonicTimeNSec
 
 ----------------------------------------------------------------
 
@@ -59,37 +60,24 @@ getElapsedTimeMicrosecond base = do
     c <- getTimeMicrosecond
     return $ elapsedTimeMicrosecond c base
 
-elapsedTimeMicrosecond :: UnixTime -> UnixTime -> Microseconds
-elapsedTimeMicrosecond c base = Microseconds elapsed
-  where
-    UnixDiffTime (CTime s) u = c `diffUnixTime` base
-    elapsed = fromIntegral s * 1000000 + fromIntegral u
+elapsedTimeMicrosecond :: TimeMicrosecond -> TimeMicrosecond -> Microseconds
+elapsedTimeMicrosecond (TimeMicrosecond c) (TimeMicrosecond base) = Microseconds (c - base)
 
 getTimeoutInMicrosecond :: TimeMicrosecond -> IO Microseconds
 getTimeoutInMicrosecond tmout = do
     c <- getTimeMicrosecond
-    let UnixDiffTime (CTime s) u = tmout `diffUnixTime` c
-        timeout = fromIntegral s * 1000000 + fromIntegral u
-    return $ Microseconds timeout
+    return $ elapsedTimeMicrosecond tmout c
 
 ----------------------------------------------------------------
 
 getPastTimeMicrosecond :: Microseconds -> IO TimeMicrosecond
-getPastTimeMicrosecond (Microseconds us) = do
-    let diff = microSecondsToUnixDiffTime $ negate us
-    c <- getTimeMicrosecond
-    let past = c `addUnixDiffTime` diff
-    return past
+getPastTimeMicrosecond us = (`addMicroseconds` negate us) <$> getTimeMicrosecond
 
 getFutureTimeMicrosecond :: Microseconds -> IO TimeMicrosecond
-getFutureTimeMicrosecond (Microseconds us) = do
-    let diff = microSecondsToUnixDiffTime us
-    c <- getTimeMicrosecond
-    let future = c `addUnixDiffTime` diff
-    return future
+getFutureTimeMicrosecond us = (`addMicroseconds` us) <$> getTimeMicrosecond
 
 addMicroseconds :: TimeMicrosecond -> Microseconds -> TimeMicrosecond
-addMicroseconds t (Microseconds n) = t `addUnixDiffTime` microSecondsToUnixDiffTime n
+addMicroseconds (TimeMicrosecond t) (Microseconds n) = TimeMicrosecond (t + n)
 
 -- | For 'threadDelay' and 'registerDelay', which take an 'Int': past
 --   what it holds, as long as it can.
