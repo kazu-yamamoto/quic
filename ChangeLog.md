@@ -92,6 +92,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#295](https://github.com/kazu-yamamoto/quic/pull/295)
 * util: on Windows, the second Ctrl-C throws UserInterrupt, which main turns into exit 1
   [#296](https://github.com/kazu-yamamoto/quic/pull/296)
+* Let waitPeerCIDWithin end with the connection, and add @since to recvDatagramSTM
+  [#297](https://github.com/kazu-yamamoto/quic/pull/297)
 
 ## 0.3.26
 
