@@ -932,20 +932,23 @@ processFrame conn _lvl (ConnectionCloseApp err reason) = do
 processFrame conn lvl HandshakeDone = do
     when (isServer conn || lvl /= RTT1Level) $
         closeConnection conn ProtocolViolation "HANDSHAKE_DONE for server"
-    fire conn (Microseconds 100000) $ do
-        let ldcc = connLDCC conn
-        discarded0 <- getAndSetPacketNumberSpaceDiscarded ldcc RTT0Level
-        unless discarded0 $ dropSecrets conn RTT0Level
-        discarded1 <- getAndSetPacketNumberSpaceDiscarded ldcc HandshakeLevel
-        unless discarded1 $ do
-            dropSecrets conn HandshakeLevel
-            onPacketNumberSpaceDiscarded ldcc HandshakeLevel
-        clearCryptoStream conn HandshakeLevel
-        clearCryptoStream conn RTT1Level
-    setConnectionEstablished conn
-    getConnectionInfo conn >>= onConnectionEstablished (connHooks conn)
-    -- to receive NewSessionTicket
-    fire conn (Microseconds 1000000) $ killHandshaker conn lvl
+    -- Only the first one counts: a repeated HANDSHAKE_DONE ran the hook
+    -- again, and set the state back to Established from what it had become.
+    first <- setConnectionEstablishedOnce conn
+    when first $ do
+        fire conn (Microseconds 100000) $ do
+            let ldcc = connLDCC conn
+            discarded0 <- getAndSetPacketNumberSpaceDiscarded ldcc RTT0Level
+            unless discarded0 $ dropSecrets conn RTT0Level
+            discarded1 <- getAndSetPacketNumberSpaceDiscarded ldcc HandshakeLevel
+            unless discarded1 $ do
+                dropSecrets conn HandshakeLevel
+                onPacketNumberSpaceDiscarded ldcc HandshakeLevel
+            clearCryptoStream conn HandshakeLevel
+            clearCryptoStream conn RTT1Level
+        getConnectionInfo conn >>= onConnectionEstablished (connHooks conn)
+        -- to receive NewSessionTicket
+        fire conn (Microseconds 1000000) $ killHandshaker conn lvl
 processFrame conn lvl (Datagram hasLen dat) = do
     when (lvl /= RTT0Level && lvl /= RTT1Level) $
         closeConnection conn ProtocolViolation "DATAGRAM in Initial or Handshake"

@@ -8,6 +8,7 @@ module Network.QUIC.Connection.State (
     setConnection1RTTReady,
     isConnectionEstablished,
     setConnectionEstablished,
+    setConnectionEstablishedOnce,
     isConnectionClosed,
     setConnectionClosed,
     wait0RTTReady,
@@ -62,6 +63,14 @@ setConnection1RTTReady conn = do
 
 setConnectionEstablished :: Connection -> IO ()
 setConnectionEstablished conn = setConnectionState conn Established
+
+-- | 'True' if the connection was not 'Established' yet, and now is.
+setConnectionEstablishedOnce :: Connection -> IO Bool
+setConnectionEstablishedOnce Connection{..} = atomically $ do
+    st <- readTVar $ connectionState connState
+    if st < Established
+        then writeTVar (connectionState connState) Established >> return True
+        else return False
 
 setConnectionClosed :: Connection -> IO ()
 setConnectionClosed conn = setConnectionState conn Closed

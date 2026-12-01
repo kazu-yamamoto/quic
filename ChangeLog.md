@@ -96,6 +96,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#297](https://github.com/kazu-yamamoto/quic/pull/297)
 * Refuse retry_source_connection_id from a server we took no Retry from
   [#299](https://github.com/kazu-yamamoto/quic/pull/299)
+* Take a repeated HANDSHAKE_DONE once
+  [#300](https://github.com/kazu-yamamoto/quic/pull/300)
 
 ## 0.3.26
 

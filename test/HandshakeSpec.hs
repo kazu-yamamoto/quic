@@ -198,6 +198,18 @@ spec = do
                 waitS
                 C.run testClientConfig (\_ -> threadDelay 1000000)
                     `shouldThrow` transportParameterErrorSent
+        it "takes a repeated HANDSHAKE_DONE once" $ do
+            let sc = sc0{scHooks = (scHooks sc0){onPlainCreated = doubleHandshakeDone}}
+            count <- newIORef (0 :: Int)
+            let bump _ = atomicModifyIORef' count $ \n -> (n + 1, ())
+                cc = testClientConfig{ccHooks = (ccHooks testClientConfig){onConnectionEstablished = bump}}
+            E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 2000000) killThread $ \_ -> do
+                waitS
+                C.run cc $ \conn -> do
+                    waitEstablished conn
+                    threadDelay 200000
+                    getConnectionState conn `shouldReturn` Established
+            readIORef count `shouldReturn` 1
         it "sends 0-RTT data without waiting for the handshake" $ do
             let sc = sc0{scUse0RTT = True}
             test0RTTSendsEarly sc waitS
@@ -695,6 +707,12 @@ testLowered0RTT cc1 sc waitS lower = do
     -- The hundred streams 'resumeFrom' allows, lowered.
     sc2 = lower sc{scParameters = (scParameters sc){initialMaxStreamsBidi = 100}}
     serv conn = forever $ void $ acceptStream conn
+
+doubleHandshakeDone :: EncryptionLevel -> Plain -> Plain
+doubleHandshakeDone _ plain = plain{plainFrames = concatMap twice $ plainFrames plain}
+  where
+    twice HandshakeDone = [HandshakeDone, HandshakeDone]
+    twice f = [f]
 
 emptyNewToken :: EncryptionLevel -> Plain -> Plain
 emptyNewToken _ plain = plain{plainFrames = map empty $ plainFrames plain}
