@@ -333,16 +333,21 @@ spec = do
                     wait h
         it "answers a version it does not know by the invariants alone [Transport 6.1]" $ do
             -- No QUIC bit, and a Destination Connection ID longer than v1's.
+            -- The datagram too small to answer goes first, with a Source
+            -- Connection ID of its own: the one answer must be the other's.
+            -- No receive waits for an answer that does not come, which a
+            -- timeout does not end on Windows.
             let dcid = BS.replicate 21 1
-                scid = BS.replicate 4 2
-                hdr = BS.concat ["\x80\x0a\x0b\x0c\x0d", BS.singleton 21, dcid, BS.singleton 4, scid]
-                datagram n = hdr <> BS.replicate (n - BS.length hdr) 0
+                datagram scid n =
+                    let hdr = BS.concat ["\x80\x0a\x0b\x0c\x0d", BS.singleton 21, dcid, BS.singleton 4, scid]
+                     in hdr <> BS.replicate (n - BS.length hdr) 0
+                small = BS.replicate 4 2
+                large = BS.replicate 4 3
             E.bracket (forkIO $ S.run sc0 $ \_ -> threadDelay 2000000) killThread $ \_ -> do
                 waitS
-                sendRaw (datagram 1199) `shouldReturn` Nothing
-                Just bs <- sendRaw $ datagram 1200
+                bs <- sendRaw [datagram small 1199, datagram large 1200]
                 decodeLongHeaderInvariants bs
-                    `shouldBe` Just (Negotiation, toCID scid, toCID dcid)
+                    `shouldBe` Just (Negotiation, toCID large, toCID dcid)
         it "reconnects with the version a Version Negotiation offers" $ do
             let cc = testClientConfig{ccVersion = Version2, ccVersions = [Version2, Version1]}
                 sc = sc0{scVersions = [Version1]}
@@ -396,14 +401,14 @@ sendOversized n = do
     E.bracket (NS.openSocket addr) NS.close $ \s ->
         replicateM_ n $ NSB.sendTo s (BS.replicate 4000 0) (NS.addrAddress addr)
 
--- | A datagram to the test server, and its answer if any within a while.
-sendRaw :: BS.ByteString -> IO (Maybe BS.ByteString)
-sendRaw bs = do
+-- | Datagrams to the test server from one socket, and the first answer.
+sendRaw :: [BS.ByteString] -> IO BS.ByteString
+sendRaw bss = do
     let hints = NS.defaultHints{NS.addrSocketType = NS.Datagram}
     addr : _ <- NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just "15003")
     E.bracket (NS.openSocket addr) NS.close $ \s -> do
-        void $ NSB.sendTo s bs (NS.addrAddress addr)
-        Timeout.timeout 500000 $ NSB.recv s 2048
+        mapM_ (\bs -> NSB.sendTo s bs (NS.addrAddress addr)) bss
+        NSB.recv s 2048
 
 onE :: IO b -> IO a -> IO a
 onE h b = E.onException b h
