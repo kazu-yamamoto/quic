@@ -94,6 +94,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#296](https://github.com/kazu-yamamoto/quic/pull/296)
 * Let waitPeerCIDWithin end with the connection, and add @since to recvDatagramSTM
   [#297](https://github.com/kazu-yamamoto/quic/pull/297)
+* Refuse retry_source_connection_id from a server we took no Retry from
+  [#299](https://github.com/kazu-yamamoto/quic/pull/299)
 
 ## 0.3.26
 
