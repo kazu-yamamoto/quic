@@ -110,6 +110,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#305](https://github.com/kazu-yamamoto/quic/pull/305)
 * Answer Version Negotiation by the invariants, for any long header packet of an unknown version
   [#306](https://github.com/kazu-yamamoto/quic/pull/306)
+* Put a connection's cleanup in place before its thread runs
+  [#308](https://github.com/kazu-yamamoto/quic/pull/308)
 
 ## 0.3.26
 
