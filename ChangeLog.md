@@ -112,6 +112,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#306](https://github.com/kazu-yamamoto/quic/pull/306)
 * Put a connection's cleanup in place before its thread runs
   [#308](https://github.com/kazu-yamamoto/quic/pull/308)
+* Fix qlog's reference_time to the time at base, and tidy comments and @since from the last PRs
+  [#309](https://github.com/kazu-yamamoto/quic/pull/309)
 
 ## 0.3.26
 

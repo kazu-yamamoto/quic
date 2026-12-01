@@ -92,6 +92,9 @@ toList (Int64Map m) = [(unkey k, v) | (k, v) <- M.toList m]
 lookupMin :: Int64Map a -> Maybe (Int64, a)
 lookupMin (Int64Map m) = (\(k, v) -> (unkey k, v)) <$> M.lookupMin m
 
+-- | The least key greater than the one given, with its value.
+--
+--   @since 0.4.0
 lookupGT :: Int64 -> Int64Map a -> Maybe (Int64, a)
 lookupGT k (Int64Map m) = (\(k', v) -> (unkey k', v)) <$> M.lookupGT (key k) m
 
