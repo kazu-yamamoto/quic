@@ -61,8 +61,10 @@ run conf server = do
         dispatch <- newDispatch conf
         installShutdownHandler conf $ stopServerNow dispatch
         let forkConn acc =
-                spawnConnection dispatch $
-                    runServer conf server dispatch acc
+                spawnConnection
+                    dispatch
+                    (runServer conf server dispatch acc)
+                    (serverDone dispatch acc)
         flip E.onException (clearDispatch dispatch) $ do
             ssas <- openAll $ scAddresses conf
             runAll dispatch conf forkConn ssas
@@ -115,8 +117,10 @@ runWithSockets ssas conf server = do
         dispatch <- newDispatch conf
         installShutdownHandler conf $ stopServerNow dispatch
         let forkConn acc =
-                spawnConnection dispatch $
-                    runServer conf server dispatch acc
+                spawnConnection
+                    dispatch
+                    (runServer conf server dispatch acc)
+                    (serverDone dispatch acc)
         flip E.onException (clearDispatch dispatch) $ do
             runAll dispatch conf forkConn ssas
                 `E.onException` (stopServerHard dispatch >> waitNoDispatcher dispatch)
@@ -234,13 +238,22 @@ runAll dispatch conf forkConn =
 
 -- Typically, ConnectionIsClosed breaks acceptStream.
 -- And the exception should be ignored.
+-- | What a connection's thread gives back when it ends, run by
+--   'spawnConnection'.
+serverDone :: Dispatch -> Accept -> IO ()
+serverDone dispatch acc = do
+    closeRecvQ $ accRecvQ acc
+    accForget acc
+    accHandshakeOver acc
+    releaseConnection dispatch
+
 runServer
     :: ServerConfig
     -> (Connection -> IO ())
     -> Dispatch
     -> Accept
     -> IO ()
-runServer conf server0 dispatch acc = (`E.finally` done) $ do
+runServer conf server0 dispatch acc = do
     labelMe "QUIC runServer"
     E.bracket open clse $ \(ConnRes conn myAuthCIDs _reader) ->
         handleLogUnit (debugLog conn) $ do
@@ -319,11 +332,6 @@ runServer conf server0 dispatch acc = (`E.finally` done) $ do
             setConnectionClosed conn
             closure conn ldcc ex
   where
-    done = do
-        closeRecvQ $ accRecvQ acc
-        accForget acc
-        accHandshakeOver acc
-        releaseConnection dispatch
     open = createServerConnection conf dispatch acc
     -- 'killReaders' stops this connection's own threads and sees them out,
     -- which has to happen before the buffers they use are freed.  Nothing
