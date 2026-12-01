@@ -908,7 +908,9 @@ processFrame conn RTT1Level (RetireConnectionID sn) = do
             when (isServer conn) $ do
                 unregister <- getUnregister conn
                 unregister $ cidInfoCID cidInfo
-processFrame conn RTT1Level (PathChallenge dat) = do
+-- RFC 9000 Sec 12.4: allowed in 0-RTT too, unlike RETIRE_CONNECTION_ID and
+-- PATH_RESPONSE.  The answer goes in 1-RTT, as always.
+processFrame conn lvl (PathChallenge dat) | lvl == RTT0Level || lvl == RTT1Level = do
     ok <- withinPathResponseLimit conn
     when ok $ sendFrames conn RTT1Level [PathResponse dat]
 processFrame conn RTT1Level (PathResponse dat) =
