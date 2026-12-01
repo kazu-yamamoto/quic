@@ -59,7 +59,7 @@ resetTxStream s@Stream{..} = do
     return final
 
 isTxStreamReset :: Stream -> IO Bool
-isTxStreamReset s = atomically $ isTxStreamResetSTM s
+isTxStreamReset Stream{..} = (== ResetSent) <$> readTVarIO streamResetTx
 
 isTxStreamResetSTM :: Stream -> STM Bool
 isTxStreamResetSTM Stream{..} = (== ResetSent) <$> readTVar streamResetTx
