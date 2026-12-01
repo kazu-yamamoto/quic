@@ -104,6 +104,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#302](https://github.com/kazu-yamamoto/quic/pull/302)
 * Use a monotonic clock for timers, keeping the wall clock for tokens and qlog's reference_time
   [#303](https://github.com/kazu-yamamoto/quic/pull/303)
+* Read streamResetTx with readTVarIO in isTxStreamReset
+  [#304](https://github.com/kazu-yamamoto/quic/pull/304)
 
 ## 0.3.26
 
