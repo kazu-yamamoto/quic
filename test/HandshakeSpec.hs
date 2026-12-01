@@ -4,6 +4,7 @@
 module HandshakeSpec where
 
 import Control.Concurrent
+import Control.Concurrent.STM (check, readTVar, registerDelay)
 import Control.Concurrent.Async (wait, withAsync)
 import qualified Control.Exception as E
 import Control.Monad
@@ -402,13 +403,22 @@ sendOversized n = do
         replicateM_ n $ NSB.sendTo s (BS.replicate 4000 0) (NS.addrAddress addr)
 
 -- | Datagrams to the test server from one socket, and the first answer.
+--   Sent again until one comes: on Windows, the last test's server can
+--   still hold the port for a while, and take them.  'recvFromWith' gives
+--   up where a timeout around a receive does not on Windows.
 sendRaw :: [BS.ByteString] -> IO BS.ByteString
 sendRaw bss = do
     let hints = NS.defaultHints{NS.addrSocketType = NS.Datagram}
     addr : _ <- NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just "15003")
     E.bracket (NS.openSocket addr) NS.close $ \s -> do
-        mapM_ (\bs -> NSB.sendTo s bs (NS.addrAddress addr)) bss
-        NSB.recv s 2048
+        let try' :: Int -> IO BS.ByteString
+            try' 0 = fail "no answer"
+            try' n = do
+                mapM_ (\bs -> NSB.sendTo s bs (NS.addrAddress addr)) bss
+                expired <- registerDelay 250000
+                r <- NSB.recvFromWith s 2048 (readTVar expired >>= check)
+                either (\_ -> try' (n - 1)) (return . fst) r
+        try' 40
 
 onE :: IO b -> IO a -> IO a
 onE h b = E.onException b h
