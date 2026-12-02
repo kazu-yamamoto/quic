@@ -28,13 +28,14 @@ import Network.QUIC.QLogger
 import Network.QUIC.Receiver
 import Network.QUIC.Recovery
 import Network.QUIC.Sender
-import Network.QUIC.Socket (connectOrBind)
+import Network.QUIC.Socket (connectOrBind, resolveServer)
 import Network.QUIC.Types
 
 ----------------------------------------------------------------
 
 -- | Running a QUIC client.
---   A UDP socket is created according to 'ccServerName' and 'ccPortName'.
+--   A UDP socket is created according to 'ccServerName' and 'ccPortName',
+--   unless 'ccSocket' makes it.
 --
 --   If the server closes the connection with NO_ERROR, an operation waiting
 --   on the server throws 'ConnectionIsClosed'.  Otherwise the action runs to
@@ -208,7 +209,17 @@ remembers ClientConfig{..} = ccUse0RTT && is0RTTPossible ccResumption
 
 createClientConnection :: ClientConfig -> VersionInfo -> IO ConnRes
 createClientConnection conf@ClientConfig{..} verInfo = do
-    (sock, peersa) <- clientSocket ccServerName ccPortName
+    (sock, peersa) <- case ccSocket of
+        Nothing -> clientSocket ccServerName ccPortName
+        Just makeSocket -> do
+            -- See 'ccSocket': unconnected, it would take the server's
+            -- datagrams on Linux.
+            unless ccSockConnected $
+                E.throwIO $
+                    userError "ccSocket requires ccSockConnected to be True"
+            peersa <- NS.addrAddress <$> resolveServer ccServerName ccPortName
+            sock <- makeSocket peersa
+            return (sock, peersa)
     -- As in 'createServerConnection': this is 'run's bracket acquire, so
     -- nothing releases what it has taken when it throws.  Here that is a
     -- socket as well -- 'clse' does not close it, the closer does, and a
@@ -217,7 +228,8 @@ createClientConnection conf@ClientConfig{..} verInfo = do
     -- Nothing below forks, and the reader is only built here, so this
     -- thread is the only one the socket has ever had.
     flip E.onException (NS.unsafeClose sock) $ do
-        connectOrBind ccSockConnected sock peersa
+        -- A socket from 'ccSocket' is bound and connected by the caller.
+        when (isNothing ccSocket) $ connectOrBind ccSockConnected sock peersa
         q <- newRecvQ =<< newRecvBudget maxBound
         retire0 <- newTVarIO False
         sref <- newIORef (sock, retire0)

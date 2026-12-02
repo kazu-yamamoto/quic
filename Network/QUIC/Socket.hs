@@ -3,6 +3,7 @@
 module Network.QUIC.Socket (
     serverSocket,
     clientSocket,
+    resolveServer,
     natRebinding,
     connectOrBind,
 ) where
@@ -41,8 +42,14 @@ sockAddrFamily _ = error "sockAddrFamily"
 --   can give up on it.
 clientSocket :: HostName -> ServiceName -> IO (Socket, SockAddr)
 clientSocket host port = do
-    addr <- NE.head <$> getAddrInfo (Just hints) (Just host) (Just port)
+    addr <- resolveServer host port
     E.bracketOnError (openSocket addr) unsafeClose $ \s -> return (s, addrAddress addr)
+
+-- | Resolving the server alone, for a client whose socket is made by the
+--   caller ('Network.QUIC.Config.ccSocket').
+resolveServer :: HostName -> ServiceName -> IO AddrInfo
+resolveServer host port =
+    NE.head <$> getAddrInfo (Just hints) (Just host) (Just port)
   where
     hints = defaultHints{addrSocketType = Datagram, addrFlags = [AI_ADDRCONFIG]}
 
