@@ -210,7 +210,6 @@ executable quic-client
     ghc-options:        -Wall -threaded -rtsopts
     build-depends:
         base >=4.9 && <5,
-        async,
         base16-bytestring,
         bytestring,
         filepath,
@@ -218,6 +217,7 @@ executable quic-client
         network-byte-order,
         quic,
         stm,
+        time-manager,
         tls,
         unix-time
 

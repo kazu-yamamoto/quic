@@ -10,7 +10,6 @@ module ClientX (
 ) where
 
 import Control.Concurrent
-import Control.Concurrent.Async
 import Control.Concurrent.STM
 import qualified Control.Exception as E
 import Control.Monad
@@ -20,9 +19,10 @@ import Data.IORef
 import Network.ByteOrder
 import System.IO
 import System.IO.Error (isEOFError)
+import qualified System.ThreadManager as T
 
 import H3
-import Network.QUIC
+import Network.QUIC hiding (retry)
 import qualified Network.QUIC.Internal as QUIC
 
 data Misc = Misc
@@ -38,7 +38,7 @@ type Cli = Misc -> [ByteString] -> Connection -> IO ()
 
 clientHQ :: Int -> Cli
 clientHQ n0 misc paths conn =
-    foldr1 concurrently_ $ map (clientHQ' n0 misc conn) paths
+    runAll $ map (clientHQ' n0 misc conn) paths
 
 clientHQ' :: Int -> Misc -> Connection -> ByteString -> IO ()
 clientHQ' n0 misc@Misc{..} conn path = loop n0
@@ -75,7 +75,19 @@ clientH3 n0 misc paths conn = do
         writeIORef (miscH3NegoDone misc) True
     if miscInteractive misc then console paths go conn else go
   where
-    go = foldr1 concurrently_ $ map (clientH3' n0 misc conn) paths
+    go = runAll $ map (clientH3' n0 misc conn) paths
+
+-- | Running the actions in threads of their own, until all are done or
+--   one throws: the others are then killed, and its exception thrown.
+runAll :: [IO ()] -> IO ()
+runAll ios = T.withThreadManager 1000000 $ \mgr -> do
+    ms <- mapM (T.forkManagedResult mgr "client") ios
+    let failed m = T.waitManagedSTM m >>= either return (const retry)
+        anyFailed = foldr (orElse . failed) retry ms
+    r <- atomically $ (Just <$> anyFailed) `orElse` (Nothing <$ mapM_ T.waitManagedSTM ms)
+    case r of
+        Nothing -> return ()
+        Just e -> E.throwIO e
 
 clientH3' :: Int -> Misc -> Connection -> ByteString -> IO ()
 clientH3' n0 misc@Misc{..} conn path = do
