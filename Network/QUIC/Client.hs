@@ -22,6 +22,7 @@ module Network.QUIC.Client (
     ccValidate,
     ccSockConnected,
     ccWatchDog,
+    ccSocket,
 
     -- * Resumption
     ResumptionInfo,

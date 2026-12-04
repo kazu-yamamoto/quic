@@ -134,6 +134,45 @@ data ClientConfig = ClientConfig
     -- ^ If 'True', SNI is used. Otherwise, the SNI extension is not sent.
     --
     -- Default: 'True'
+    , ccSocket :: Maybe (SockAddr -> IO Socket)
+    -- ^ The client's socket, made by the caller.  'Nothing' makes one as
+    -- usual.  With 'Just', the server named by 'ccServerName' and
+    -- 'ccPortName' is resolved and its address passed to the function, and
+    -- the socket it returns is used as it is: binding and connecting it are
+    -- the caller's job.  The function is called again for each connection
+    -- 'Network.QUIC.Client.run' makes, so also after version negotiation.
+    -- The connection owns the socket and closes it at the end, as it does
+    -- the one it makes itself.  A migration ('Network.QUIC.Client.migrate'),
+    -- including one the watch dog ('ccWatchDog') starts, moves to a socket
+    -- the library makes, and so off the shared port.
+    --
+    -- This is for sharing a port with a server, such as for NAT hole
+    -- punching: bind the socket to the server's address with
+    -- @SO_REUSEADDR@ and connect it to the peer.
+    --
+    -- * The socket must be connected, and 'ccSockConnected' must be 'True':
+    --   'Network.QUIC.Client.run' throws otherwise, and closes a socket
+    --   that is not connected.  On Linux an unconnected socket bound to the
+    --   server's port takes over all the datagrams for that port, and the
+    --   server goes deaf; see the note in "Network.QUIC.Socket".  A
+    --   connected one only receives what its peer sends.
+    --
+    -- * On Linux, between @bind@ and @connect@ the new socket can receive
+    --   datagrams meant for the server.  @connect@ does not drop them: the
+    --   server loses them, and the client receives them.
+    --
+    -- * The server name is resolved to one address, the first
+    --   'Network.Socket.getAddrInfo' gives, and the socket must be of its
+    --   family.  Name the server by an address of the shared server's
+    --   family if both IPv4 and IPv6 are possible.
+    --
+    -- * Socket options are platform-specific and left to the caller.
+    --   macOS and the BSDs need @SO_REUSEPORT@ as well, as the server's
+    --   socket has there.
+    --
+    -- Default: 'Nothing'
+    --
+    -- @since 0.4.0
     }
 
 -- | The default value for client configuration.
@@ -166,6 +205,7 @@ defaultClientConfig =
         , ccWatchDog = False
         , ccServerNameOverride = Nothing
         , ccUseServerNameIndication = True
+        , ccSocket = Nothing
         }
 
 ----------------------------------------------------------------
