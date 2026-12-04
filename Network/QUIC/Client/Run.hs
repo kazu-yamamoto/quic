@@ -218,7 +218,15 @@ createClientConnection conf@ClientConfig{..} verInfo = do
                 E.throwIO $
                     userError "ccSocket requires ccSockConnected to be True"
             peersa <- NS.addrAddress <$> resolveServer ccServerName ccPortName
-            sock <- makeSocket peersa
+            sock <- E.bracketOnError (makeSocket peersa) NS.unsafeClose $ \s -> do
+                -- The flag alone does not make the socket connected:
+                -- 'getPeerName' fails with ENOTCONN on one that is not.
+                connected <- E.try $ NS.getPeerName s
+                case connected of
+                    Right _ -> return s
+                    Left (_ :: E.IOException) ->
+                        E.throwIO $
+                            userError "ccSocket must return a connected socket"
             return (sock, peersa)
     -- As in 'createServerConnection': this is 'run's bracket acquire, so
     -- nothing releases what it has taken when it throws.  Here that is a

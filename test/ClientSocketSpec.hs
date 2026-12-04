@@ -33,6 +33,22 @@ spec = describe "ccSocket" $ do
         C.run cc (\_ -> return ()) `shouldThrow` isUserError
         readIORef called `shouldReturn` False
 
+    it "refuses and closes a socket that is not connected" $ do
+        made <- newIORef Nothing
+        let cc =
+                testClientConfig
+                    { ccSockConnected = True
+                    , ccSocket = Just $ \_ -> do
+                        s <- NS.socket NS.AF_INET NS.Datagram NS.defaultProtocol
+                        NS.bind s $ loopback 0
+                        writeIORef made $ Just s
+                        return s
+                    }
+        C.run cc (\_ -> return ()) `shouldThrow` isUserError
+        Just s <- readIORef made
+        -- A closed socket has no descriptor.
+        NS.withFdSocket s return `shouldReturn` (-1)
+
     -- A client connected to its peer and bound to a server's port gets that
     -- peer's datagrams, and the server keeps everything else.
     it "shares a port with a server" $ do
@@ -79,7 +95,8 @@ spec = describe "ccSocket" $ do
                         -- clients while the sharing one is open.
                         C.run plain waitEstablished
                 done `shouldBe` Just ()
-                takeMVar seenFrom `shouldReturn` loopback sharedPort
+                Timeout.timeout 5000000 (takeMVar seenFrom)
+                    `shouldReturn` Just (loopback sharedPort)
   where
     sharedPort = 15006 :: NS.PortNumber
     remotePort = 15005 :: NS.PortNumber
