@@ -116,6 +116,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#309](https://github.com/kazu-yamamoto/quic/pull/309)
 * Drop async from quic-client
   [#310](https://github.com/kazu-yamamoto/quic/pull/310)
+* Let the caller supply the client socket with ccSocket
+  [#311](https://github.com/kazu-yamamoto/quic/pull/311)
 
 ## 0.3.26
 
