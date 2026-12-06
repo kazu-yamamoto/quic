@@ -29,6 +29,7 @@ import Network.QUIC.Packet
 import Network.QUIC.Qlog
 import Network.QUIC.Recovery
 import Network.QUIC.Sender.Stream
+import Network.QUIC.Socket (gsoRefused)
 import Network.QUIC.Stream
 import Network.QUIC.Types
 
@@ -668,14 +669,17 @@ sendStreamsGSO conn gso maxSiz k = do
         r <- E.try $ gso buf0 bytes maxSiz
         case r of
             Right () -> return ()
-            -- Not on this socket after all: one datagram at a time from
-            -- now on, these first.
-            Left (e :: E.IOException) -> do
-                connDebugLog conn $ "GSO: " <> bhow e
-                setSendGSO conn Nothing
-                forM_ [0, maxSiz .. bytes - 1] $ \off ->
-                    sendOrLose conn $
-                        connSend conn (buf0 `plusPtr` off) (min maxSiz (bytes - off))
+            Left (e :: E.IOException)
+                -- Not on this path after all: one datagram at a time from
+                -- now on, these first.
+                | gsoRefused e -> do
+                    connDebugLog conn $ "GSO: " <> bhow e
+                    setSendGSO conn Nothing
+                    forM_ [0, maxSiz .. bytes - 1] $ \off ->
+                        sendOrLose conn $
+                            connSend conn (buf0 `plusPtr` off) (min maxSiz (bytes - off))
+                -- Lost like any datagram, as in 'sendOrLose'.
+                | otherwise -> connDebugLog conn $ "send: " <> bhow e
         accountSent conn pathInfo bytes spkts
         mapM_ syncFinTx finished
   where

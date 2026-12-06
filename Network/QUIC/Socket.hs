@@ -8,6 +8,7 @@ module Network.QUIC.Socket (
     natRebinding,
     connectOrBind,
     udpGSO,
+    gsoRefused,
     enableGRO,
     recvDatagramsWith,
 ) where
@@ -21,7 +22,9 @@ import Data.Int (Int32)
 import Data.Word (Word8)
 import Foreign.ForeignPtr (mallocForeignPtrBytes, withForeignPtr)
 import Foreign.Ptr (Ptr, castPtr)
+import Foreign.C.Error (Errno (..), eINVAL, eIO, eNOPROTOOPT, eOPNOTSUPP)
 import Foreign.Storable (peek)
+import GHC.IO.Exception (IOException (..))
 import qualified Network.Socket.ByteString as NSB
 #if defined(linux_HOST_OS)
 import Control.Monad (void)
@@ -124,6 +127,14 @@ udpGSO = Just $ \s sa buf len seg ->
 #else
 udpGSO = Nothing
 #endif
+
+-- | Whether the kernel refused GSO itself, for example a segment above
+--   the MTU or no checksum offload, rather than the datagrams failing
+--   as they would one by one.
+gsoRefused :: E.IOException -> Bool
+gsoRefused e = case ioe_errno e of
+    Nothing -> False
+    Just n -> Errno n `elem` [eINVAL, eIO, eNOPROTOOPT, eOPNOTSUPP]
 
 -- | Asking the kernel to hand over the datagrams of one sender that arrive
 --   back to back at once (UDP GRO, Linux 5.0), for 'recvDatagramsWith' to
