@@ -238,6 +238,17 @@ newOpenedStreams conc = OpenedStreams (currentStream conc) IntSet.empty
 ----------------------------------------------------------------
 
 type Send = Buffer -> Int -> IO ()
+
+-- | Sending a buffer as datagrams of the given size (UDP GSO): the
+--   buffer, its length and the size.  The last datagram may be shorter.
+type SendGSO = Buffer -> Int -> Int -> IO ()
+
+-- | How large a buffer GSO sends at most, and in how many datagrams
+--   (Linux's UDP_MAX_SEGMENTS).
+gsoBufferSize, gsoMaxSegments :: Int
+gsoBufferSize = 65000
+gsoMaxSegments = 64
+
 type Recv = STM ReceivedPacket
 
 -- For migration, two SockAddr for the peer are contained.
@@ -286,6 +297,8 @@ data Connection = Connection
     , connQLog          :: QLogger
     , connHooks         :: Hooks
     , connSend          :: ~Send -- ~ for testing
+    , connSendGSO       :: IORef (Maybe SendGSO)
+    -- ^ Where the platform has it, and until it fails
     , connRecv          :: ~Recv -- ~ for testing
     -- Manage
     , connRecvQ         :: RecvQ
@@ -384,6 +397,8 @@ data Connection = Connection
     , -- Resources
       encodeBuf         :: Buffer
     , encryptRes        :: SizedBuffer
+    , gsoRes            :: SizedBuffer
+    -- ^ For the datagrams sent at once with GSO
     , decryptBuf        :: Buffer
     , connResources     :: IORef (IO ())
     , connCloseSent     :: IORef Bool
@@ -513,8 +528,11 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     encodeBuf         <- mallocBytes bufsiz -- used sender or closere
     encryptBuf        <- mallocBytes bufsiz
     let encryptRes = SizedBuffer encryptBuf bufsiz -- used sender
+    gsoBuf            <- mallocBytes gsoBufferSize -- used sender
+    let gsoRes = SizedBuffer gsoBuf gsoBufferSize
+    connSendGSO       <- newIORef Nothing
     decryptBuf        <- mallocBytes bufsiz -- used receiver
-    connResources     <- newIORef (free encodeBuf >> free encryptBuf >> free decryptBuf)
+    connResources     <- newIORef (free encodeBuf >> free encryptBuf >> free gsoBuf >> free decryptBuf)
     connCloseSent     <- newIORef False
     connNormalClose   <- newIORef Nothing
     connCloserOwnsSocket <- newIORef False

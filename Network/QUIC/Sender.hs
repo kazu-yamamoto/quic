@@ -1,3 +1,4 @@
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -138,38 +139,8 @@ sendBuilt conn mdst maxSiz mx spkts0 = do
     -- If the secret of this level (e.g. HandshakeLevel)
     -- is already dropped, bytes is 0.
     when (free && bytes > 0) $ do
-        now <- getTimeMicrosecond
         send pathInfo buf0 bytes
-        addTxBytes conn bytes
-        addPathTxBytes pathInfo bytes
-        forM_ sentPackets $ \sentPacket0 -> do
-            let sentPacket = sentPacket0{spTimeSent = now}
-            qlogSent conn sentPacket now
-            onPacketSent ldcc sentPacket
-        when (any spAckEliciting sentPackets) $ ackElicitingSent conn
-        -- RFC 9001 Sec 6.6: "Endpoints MUST count the number of
-        -- encrypted packets for each set of keys.  If the total
-        -- number of encrypted packets with the same key exceeds
-        -- the confidentiality limit for the selected AEAD, the
-        -- endpoint MUST stop using those keys."  The way out it
-        -- gives is a key update, which nothing here starts, so
-        -- what is left is the other: "If a key update is not
-        -- possible ... the endpoint MUST stop using the
-        -- connection", and closing with AEAD_LIMIT_REACHED is how
-        -- that section recommends doing it.
-        let n1rtt =
-                length $
-                    filter ((== RTT1Level) . spEncryptionLevel) sentPackets
-        when (n1rtt > 0) $ do
-            protected <-
-                atomicModifyIORef' (connKeyPackets conn) $
-                    \n -> let n' = n + fromIntegral n1rtt in (n', n')
-            cipher <- getCipher conn RTT1Level
-            when (protected > confidentialityLimit cipher) $
-                closeConnection
-                    conn
-                    AeadLimitReached
-                    "the key has protected too many packets"
+        accountSent conn pathInfo bytes sentPackets
   where
     send pathInfo buf bytes = sendOrLose conn $ case mdst of
         Nothing -> connSend conn buf bytes
@@ -177,7 +148,6 @@ sendBuilt conn mdst maxSiz mx spkts0 = do
             s <- maybe (getSocket conn) return $ pathSocket pathInfo
             void $ NS.sendBufTo s buf bytes $ peerSockAddr pathInfo
     SizedBuffer buf0 bufsiz0 = encryptRes conn
-    ldcc = connLDCC conn
     buildPackets _ _ _ [] _ = error "sendPacket: buildPackets"
     buildPackets buf bufsiz siz [spkt] build0 = do
         let pkt = spPlainPacket spkt
@@ -213,6 +183,41 @@ sendBuilt conn mdst maxSiz mx spkts0 = do
                     bufsiz' = bufsiz - bytes
                     siz' = siz - spSentBytes sentPacket
                 buildPackets buf' bufsiz' siz' spkts build0'
+
+-- | What follows the sending of packets, the octets given in all.
+accountSent :: Connection -> PathInfo -> Int -> [SentPacket] -> IO ()
+accountSent conn pathInfo bytes sentPackets = do
+    now <- getTimeMicrosecond
+    addTxBytes conn bytes
+    addPathTxBytes pathInfo bytes
+    forM_ sentPackets $ \sentPacket0 -> do
+        let sentPacket = sentPacket0{spTimeSent = now}
+        qlogSent conn sentPacket now
+        onPacketSent (connLDCC conn) sentPacket
+    when (any spAckEliciting sentPackets) $ ackElicitingSent conn
+    -- RFC 9001 Sec 6.6: "Endpoints MUST count the number of
+    -- encrypted packets for each set of keys.  If the total
+    -- number of encrypted packets with the same key exceeds
+    -- the confidentiality limit for the selected AEAD, the
+    -- endpoint MUST stop using those keys."  The way out it
+    -- gives is a key update, which nothing here starts, so
+    -- what is left is the other: "If a key update is not
+    -- possible ... the endpoint MUST stop using the
+    -- connection", and closing with AEAD_LIMIT_REACHED is how
+    -- that section recommends doing it.
+    let n1rtt =
+            length $
+                filter ((== RTT1Level) . spEncryptionLevel) sentPackets
+    when (n1rtt > 0) $ do
+        protected <-
+            atomicModifyIORef' (connKeyPackets conn) $
+                \n -> let n' = n + fromIntegral n1rtt in (n', n')
+        cipher <- getCipher conn RTT1Level
+        when (protected > confidentialityLimit cipher) $
+            closeConnection
+                conn
+                AeadLimitReached
+                "the key has protected too many packets"
 
 ----------------------------------------------------------------
 
@@ -620,26 +625,86 @@ sendStreams conn = do
         -- A probe for the handshake, which STREAM frames are not.
         Just (Just lvl)
             | lvl `elem` [InitialLevel, HandshakeLevel] -> sendPingPacket conn lvl
-        Just mx -> do
-            msf <- takeStreamFrames conn streamBudget
-            case msf of
-                -- All of it was for reset streams: the probe is still owed.
-                Nothing -> mapM_ (sendPingPacket conn) mx
-                Just StreamFrames{..} -> do
-                    ready <- isConnection1RTTReady conn
-                    let lvl
-                            | ready = RTT1Level
-                            | otherwise = RTT0Level
-                    spkts <- construct conn lvl sfFrames False
-                    sendBuilt conn Nothing maxSiz mx $
-                        withStreamResets (streamResets sfCarried) spkts
-                    mapM_ syncFinTx sfFinished
+        Just Nothing -> do
+            mgso <- readIORef $ connSendGSO conn
+            established <- isConnectionEstablished conn
+            room <- atomically $ windowRoomSTM ldcc
+            let k = minimum [gsoMaxSegments, room `div` maxSiz, gsoBufferSize `div` maxSiz]
+            case mgso of
+                Just gso | established && k >= 2 -> sendStreamsGSO conn gso maxSiz k
+                _ -> sendOne Nothing
+        Just mx -> sendOne mx
   where
     ldcc = connLDCC conn
     -- Control frames go out first, and the end is for the sender loop.
     elsewhere =
         connectionEndedSTM conn
             `orElse` (isEmptyOutputSTM conn >>= check . not)
+    sendOne mx = do
+        maxSiz <- getMaxPacketSize conn
+        msf <- takeStreamFrames conn streamBudget
+        case msf of
+            -- All of it was for reset streams: the probe is still owed.
+            Nothing -> mapM_ (sendPingPacket conn) mx
+            Just StreamFrames{..} -> do
+                ready <- isConnection1RTTReady conn
+                let lvl
+                        | ready = RTT1Level
+                        | otherwise = RTT0Level
+                spkts <- construct conn lvl sfFrames False
+                sendBuilt conn Nothing maxSiz mx $
+                    withStreamResets (streamResets sfCarried) spkts
+                mapM_ syncFinTx sfFinished
+
+-- | Sending up to the given number of full packets of stream data at
+--   once with GSO.  Ack-eliciting packets are padded to the full size
+--   (see 'sendBuilt'), so all but the last are the same size, which GSO
+--   asks.
+sendStreamsGSO :: Connection -> SendGSO -> Int -> Int -> IO ()
+sendStreamsGSO conn gso maxSiz k = do
+    (spkts, finished, bytes) <- fill 0 [] [] 0
+    unless (null spkts) $ do
+        pathInfo <- getPathInfo conn
+        r <- E.try $ gso buf0 bytes maxSiz
+        case r of
+            Right () -> return ()
+            -- Not on this socket after all: one datagram at a time from
+            -- now on, these first.
+            Left (e :: E.IOException) -> do
+                connDebugLog conn $ "GSO: " <> bhow e
+                setSendGSO conn Nothing
+                forM_ [0, maxSiz .. bytes - 1] $ \off ->
+                    sendOrLose conn $
+                        connSend conn (buf0 `plusPtr` off) (min maxSiz (bytes - off))
+        accountSent conn pathInfo bytes spkts
+        mapM_ syncFinTx finished
+  where
+    SizedBuffer buf0 _ = gsoRes conn
+    fill i acc fins off
+        | i >= k = return (reverse acc, fins, off)
+        | otherwise = do
+            msf <- takeStreamFrames conn streamBudget
+            case msf of
+                Nothing -> return (reverse acc, fins, off)
+                Just StreamFrames{..} -> do
+                    xs <- construct conn RTT1Level sfFrames False
+                    case withStreamResets (streamResets sfCarried) xs of
+                        [spkt] -> do
+                            let buf = SizedBuffer (buf0 `plusPtr` off) maxSiz
+                            (bytes, padlen) <-
+                                encodePlainPacket conn buf (spPlainPacket spkt) (Just maxSiz)
+                            let fins' = sfFinished ++ fins
+                                acc' = fixSentPacket spkt bytes padlen : acc
+                            if
+                                -- No key any more: nothing to send.
+                                | bytes <= 0 -> return (reverse acc, fins', off)
+                                | bytes == maxSiz -> fill (i + 1) acc' fins' (off + bytes)
+                                -- Short: it can only be the last.
+                                | otherwise -> return (reverse acc', fins', off + bytes)
+                        -- Not one packet: on its own, after what is here.
+                        spkts -> do
+                            sendBuilt conn Nothing maxSiz Nothing spkts
+                            return (reverse acc, sfFinished ++ fins, off)
 
 ----------------------------------------------------------------
 
@@ -647,5 +712,6 @@ sendStreams conn = do
 --   recovery sends what it carried again.  ENETUNREACH while the network
 --   changes used to end the connection that migration is there to save.
 sendOrLose :: Connection -> IO () -> IO ()
-sendOrLose conn io = io `E.catch` \(e :: E.IOException) ->
-    connDebugLog conn $ "send: " <> bhow e
+sendOrLose conn io =
+    io `E.catch` \(e :: E.IOException) ->
+        connDebugLog conn $ "send: " <> bhow e

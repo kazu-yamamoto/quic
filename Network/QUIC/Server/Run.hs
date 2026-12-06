@@ -401,6 +401,12 @@ createServerConnection conf@ServerConfig{..} dispatch Accept{..} = do
                 recv
                 (genStatelessReset dispatch)
         flip E.onException (setDead conn >> freeResources conn) $ do
+            case udpGSO of
+                Nothing -> return ()
+                Just gso -> setSendGSO conn $ Just $ \buf siz seg -> do
+                    PeerInfo pinfo _ <- readIORef piref
+                    sock <- maybe (fst <$> readIORef sref) return $ pathSocket pinfo
+                    gso sock (peerSockAddr pinfo) buf siz seg
             let cid = fromMaybe ocid $ retrySrcCID accMyAuthCIDs
                 ver = chosenVersion accVersionInfo
             initializeCoder conn InitialLevel $ initialSecrets ver cid

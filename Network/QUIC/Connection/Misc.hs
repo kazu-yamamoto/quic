@@ -30,6 +30,7 @@ module Network.QUIC.Connection.Misc (
     delayedAck,
     resetDealyedAck,
     setMaxPacketSize,
+    setSendGSO,
     forkManaged,
     waitManaged,
     killReaders,
@@ -255,6 +256,10 @@ resetDealyedAck Connection{..} = do
     join $ atomicModifyIORef' delayedAckCancel (new,)
 
 ----------------------------------------------------------------
+
+-- | Sending with UDP GSO from now on, or no more.
+setSendGSO :: Connection -> Maybe SendGSO -> IO ()
+setSendGSO conn = writeIORef (connSendGSO conn)
 
 setMaxPacketSize :: Connection -> Int -> IO ()
 setMaxPacketSize Connection{..} n = writeIORef (maxPacketSize connState) n

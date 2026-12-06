@@ -28,7 +28,7 @@ import Network.QUIC.QLogger
 import Network.QUIC.Receiver
 import Network.QUIC.Recovery
 import Network.QUIC.Sender
-import Network.QUIC.Socket (connectOrBind, resolveServer)
+import Network.QUIC.Socket (connectOrBind, resolveServer, udpGSO)
 import Network.QUIC.Types
 
 ----------------------------------------------------------------
@@ -286,6 +286,12 @@ createClientConnection conf@ClientConfig{..} verInfo = do
                     genSRT
             flip E.onException (setDead conn >> freeResources conn) $ do
                 setSockConnected conn ccSockConnected
+                case udpGSO of
+                    Nothing -> return ()
+                    Just gso -> setSendGSO conn $ Just $ \buf siz seg -> do
+                        (s, _) <- readIORef sref
+                        PeerInfo pinfo _ <- readIORef piref
+                        gso s (peerSockAddr pinfo) buf siz seg
                 -- What RFC 9000 Sec 7.4.1 has a client remember, for 0-RTT
                 -- alone.
                 when (remembers conf) $ modifytPeerParameters conn ccResumption

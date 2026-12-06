@@ -6,9 +6,19 @@ module Network.QUIC.Socket (
     resolveServer,
     natRebinding,
     connectOrBind,
+    udpGSO,
 ) where
 
 import qualified Control.Exception as E
+import Data.Word (Word8)
+import Foreign.Ptr (Ptr)
+#if defined(linux_HOST_OS)
+import Control.Monad (void)
+import Data.ByteString.Internal (unsafeCreate)
+import Data.Word (Word16)
+import Foreign.Ptr (castPtr)
+import Foreign.Storable (poke)
+#endif
 import Data.IP (IP, toSockAddr)
 import qualified Data.List.NonEmpty as NE
 import Network.Socket
@@ -89,3 +99,18 @@ serverSocket ip = E.bracketOnError open unsafeClose $ \s -> do
     sa = toSockAddr ip
     family = sockAddrFamily sa
     open = socket family Datagram defaultProtocol
+
+-- | Sending a buffer as datagrams of the given size at once, where the
+--   platform can: UDP GSO (UDP_SEGMENT, Linux 4.18).  The last datagram
+--   may be shorter.
+udpGSO :: Maybe (Socket -> SockAddr -> Ptr Word8 -> Int -> Int -> IO ())
+#if defined(linux_HOST_OS)
+udpGSO = Just $ \s sa buf len seg ->
+    void $ sendBufMsg s sa [(buf, len)] [Cmsg udpSegment (size seg)] mempty
+  where
+    -- SOL_UDP and UDP_SEGMENT
+    udpSegment = CmsgId 17 103
+    size seg = unsafeCreate 2 $ \p -> poke (castPtr p) (fromIntegral seg :: Word16)
+#else
+udpGSO = Nothing
+#endif

@@ -2,6 +2,7 @@
 
 module Network.QUIC.Recovery.Interface (
     checkWindowOpenSTM,
+    windowRoomSTM,
     takePingSTM,
     isEmptyPingSTM,
     speedup,
@@ -25,6 +26,12 @@ checkWindowOpenSTM :: LDCC -> Int -> STM ()
 checkWindowOpenSTM LDCC{..} siz = do
     CC{..} <- readTVar recoveryCC
     check (siz <= congestionWindow - bytesInFlight)
+
+-- | What the congestion window has room for, in octets.
+windowRoomSTM :: LDCC -> STM Int
+windowRoomSTM LDCC{..} = do
+    CC{..} <- readTVar recoveryCC
+    return $ congestionWindow - bytesInFlight
 
 isEmptyPingSTM :: LDCC -> STM Bool
 isEmptyPingSTM LDCC{..} = isNothing <$> readTVar ptoPing
