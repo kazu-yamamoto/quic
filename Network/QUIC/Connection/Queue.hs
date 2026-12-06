@@ -118,6 +118,14 @@ takeSendStreamQSTM conn = readTQueue $ sharedSendStreamQ $ shared conn
 tryPeekSendStreamQ :: Connection -> IO (Maybe TxStreamData)
 tryPeekSendStreamQ conn = atomically $ tryPeekTQueue $ sharedSendStreamQ $ shared conn
 
+-- | Putting back, in place of what was taken, the part of it that did
+--   not fit: it stays ahead of what the stream queued after it.
+replaceSendStreamQ :: Connection -> TxStreamData -> IO ()
+replaceSendStreamQ conn rest = atomically $ do
+    let q = sharedSendStreamQ $ shared conn
+    _ <- readTQueue q
+    unGetTQueue q rest
+
 putSendStreamQSTM :: Connection -> TxStreamData -> STM ()
 putSendStreamQSTM conn = writeTQueue (sharedSendStreamQ $ shared conn)
 

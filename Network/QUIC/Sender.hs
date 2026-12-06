@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Network.QUIC.Sender (
@@ -10,7 +11,6 @@ module Network.QUIC.Sender (
     adjustForRetransmit,
 ) where
 
-import Control.Concurrent
 import Control.Concurrent.STM
 import qualified Control.Exception as E
 import qualified Data.ByteString as BS
@@ -27,6 +27,7 @@ import Network.QUIC.Logger (bhow)
 import Network.QUIC.Packet
 import Network.QUIC.Qlog
 import Network.QUIC.Recovery
+import Network.QUIC.Sender.Stream
 import Network.QUIC.Stream
 import Network.QUIC.Types
 
@@ -52,12 +53,6 @@ sendPacketTo :: Connection -> Maybe PathInfo -> [SentPacket] -> IO ()
 sendPacketTo _ _ [] = return ()
 sendPacketTo conn mdst spkts0 = getMaxPacketSize conn >>= go
   where
-    send pathInfo buf bytes = sendOrLose conn $ case mdst of
-        Nothing -> connSend conn buf bytes
-        Just _ -> do
-            s <- maybe (getSocket conn) return $ pathSocket pathInfo
-            void $ NS.sendBufTo s buf bytes $ peerSockAddr pathInfo
-    SizedBuffer buf0 bufsiz0 = encryptRes conn
     ldcc = connLDCC conn
     -- RFC 9002 section 7: "packets containing only ACK frames do not count
     -- toward bytes in flight and are not congestion controlled".  Waiting
@@ -119,50 +114,70 @@ sendPacketTo conn mdst spkts0 = getMaxPacketSize conn >>= go
                 , not (any (\p -> spEncryptionLevel p == lvl && spAckEliciting p) spkts0) -> do
                     sendPingPacket conn lvl
                     go maxSiz
-            _ -> do
-                when (isJust mx) $ qlogDebug conn $ Debug "probe new"
-                (sentPackets, leftsiz) <- buildPackets buf0 bufsiz0 maxSiz spkts0 id
-                let bytes = bufsiz0 - leftsiz
-                pathInfo <- maybe (getPathInfo conn) return mdst
-                free <-
-                    if isServer conn
-                        then waitAntiAmplificationFree conn pathInfo bytes
-                        else return True
-                -- If the secret of this level (e.g. HandshakeLevel)
-                -- is already dropped, bytes is 0.
-                when (free && bytes > 0) $ do
-                    now <- getTimeMicrosecond
-                    send pathInfo buf0 bytes
-                    addTxBytes conn bytes
-                    addPathTxBytes pathInfo bytes
-                    forM_ sentPackets $ \sentPacket0 -> do
-                        let sentPacket = sentPacket0{spTimeSent = now}
-                        qlogSent conn sentPacket now
-                        onPacketSent ldcc sentPacket
-                    when (any spAckEliciting sentPackets) $ ackElicitingSent conn
-                    -- RFC 9001 Sec 6.6: "Endpoints MUST count the number of
-                    -- encrypted packets for each set of keys.  If the total
-                    -- number of encrypted packets with the same key exceeds
-                    -- the confidentiality limit for the selected AEAD, the
-                    -- endpoint MUST stop using those keys."  The way out it
-                    -- gives is a key update, which nothing here starts, so
-                    -- what is left is the other: "If a key update is not
-                    -- possible ... the endpoint MUST stop using the
-                    -- connection", and closing with AEAD_LIMIT_REACHED is how
-                    -- that section recommends doing it.
-                    let n1rtt =
-                            length $
-                                filter ((== RTT1Level) . spEncryptionLevel) sentPackets
-                    when (n1rtt > 0) $ do
-                        protected <-
-                            atomicModifyIORef' (connKeyPackets conn) $
-                                \n -> let n' = n + fromIntegral n1rtt in (n', n')
-                        cipher <- getCipher conn RTT1Level
-                        when (protected > confidentialityLimit cipher) $
-                            closeConnection
-                                conn
-                                AeadLimitReached
-                                "the key has protected too many packets"
+            _ -> sendBuilt conn mdst maxSiz mx spkts0
+
+-- | Sending packets built from the given ones, the congestion window
+--   already waited for; with the level of the PTO probe they are, if so.
+sendBuilt
+    :: Connection
+    -> Maybe PathInfo
+    -> Int
+    -> Maybe EncryptionLevel
+    -> [SentPacket]
+    -> IO ()
+sendBuilt _ _ _ _ [] = return ()
+sendBuilt conn mdst maxSiz mx spkts0 = do
+    when (isJust mx) $ qlogDebug conn $ Debug "probe new"
+    (sentPackets, leftsiz) <- buildPackets buf0 bufsiz0 maxSiz spkts0 id
+    let bytes = bufsiz0 - leftsiz
+    pathInfo <- maybe (getPathInfo conn) return mdst
+    free <-
+        if isServer conn
+            then waitAntiAmplificationFree conn pathInfo bytes
+            else return True
+    -- If the secret of this level (e.g. HandshakeLevel)
+    -- is already dropped, bytes is 0.
+    when (free && bytes > 0) $ do
+        now <- getTimeMicrosecond
+        send pathInfo buf0 bytes
+        addTxBytes conn bytes
+        addPathTxBytes pathInfo bytes
+        forM_ sentPackets $ \sentPacket0 -> do
+            let sentPacket = sentPacket0{spTimeSent = now}
+            qlogSent conn sentPacket now
+            onPacketSent ldcc sentPacket
+        when (any spAckEliciting sentPackets) $ ackElicitingSent conn
+        -- RFC 9001 Sec 6.6: "Endpoints MUST count the number of
+        -- encrypted packets for each set of keys.  If the total
+        -- number of encrypted packets with the same key exceeds
+        -- the confidentiality limit for the selected AEAD, the
+        -- endpoint MUST stop using those keys."  The way out it
+        -- gives is a key update, which nothing here starts, so
+        -- what is left is the other: "If a key update is not
+        -- possible ... the endpoint MUST stop using the
+        -- connection", and closing with AEAD_LIMIT_REACHED is how
+        -- that section recommends doing it.
+        let n1rtt =
+                length $
+                    filter ((== RTT1Level) . spEncryptionLevel) sentPackets
+        when (n1rtt > 0) $ do
+            protected <-
+                atomicModifyIORef' (connKeyPackets conn) $
+                    \n -> let n' = n + fromIntegral n1rtt in (n', n')
+            cipher <- getCipher conn RTT1Level
+            when (protected > confidentialityLimit cipher) $
+                closeConnection
+                    conn
+                    AeadLimitReached
+                    "the key has protected too many packets"
+  where
+    send pathInfo buf bytes = sendOrLose conn $ case mdst of
+        Nothing -> connSend conn buf bytes
+        Just _ -> do
+            s <- maybe (getSocket conn) return $ pathSocket pathInfo
+            void $ NS.sendBufTo s buf bytes $ peerSockAddr pathInfo
+    SizedBuffer buf0 bufsiz0 = encryptRes conn
+    ldcc = connLDCC conn
     buildPackets _ _ _ [] _ = error "sendPacket: buildPackets"
     buildPackets buf bufsiz siz [spkt] build0 = do
         let pkt = spPlainPacket spkt
@@ -355,7 +370,7 @@ mkHeader conn lvl = do
 data Switch
     = SwPing EncryptionLevel
     | SwOut Output
-    | SwStrm TxStreamData
+    | SwStrm
 
 sender :: Connection -> IO ()
 sender conn = handleLogT logAction loop
@@ -404,14 +419,14 @@ takeSwitch :: Connection -> STM Switch
 takeSwitch conn =
     (SwPing <$> takePingSTM (connLDCC conn))
         `orElse` (SwOut <$> takeOutputSTM conn)
-        `orElse` (SwStrm <$> takeSendStreamQSTM conn)
+        `orElse` (SwStrm <$ (isEmptyStreamSTM conn >>= check . not))
 
 sendSwitch :: Connection -> Switch -> IO ()
 sendSwitch conn x =
     case x of
         SwPing lvl -> sendPingPacket conn lvl
         SwOut out -> sendOutput conn out
-        SwStrm tx -> sendTxStreamData conn tx
+        SwStrm -> sendStreams conn
 
 sendFinal :: Connection -> IO ()
 sendFinal conn = do
@@ -583,162 +598,48 @@ sendCryptoFragments conn lcs = do
 
 ----------------------------------------------------------------
 
-threshold :: Int
-threshold = 832
+-- | What the STREAM frames of a packet may take: the data a 1200-octet
+--   packet has room for past 'packetOverhead', kept for its header, an ACK
+--   frame and the AEAD tag, and the header of one STREAM frame.
+streamBudget :: Int
+streamBudget = defaultQUICPacketSize - packetOverhead + streamFrameMaxOverhead
 
-limitation :: Int
-limitation = defaultQUICPacketSize - packetOverhead
-
--- | Upper bound on what a stream frame takes on top of its data
-streamFrameMaxOverhead :: Int
-streamFrameMaxOverhead =
-    sum
-        [ 1 -- type
-        , 8 -- stream ID
-        , 8 -- offset
-        , 2 -- length
-        ]
-
-packFin :: Connection -> Stream -> Bool -> IO Bool
-packFin _ _ True = return True
-packFin conn s False = do
-    mx <- tryPeekSendStreamQ conn
-    case mx of
-        Just (TxStreamData s1 _ [] 0 True)
-            | streamId s == streamId s1 -> do
-                _ <- takeSendStreamQ conn
-                return True
-        _ -> return False
-
-sendTxStreamData :: Connection -> TxStreamData -> IO ()
-sendTxStreamData conn (TxStreamData s off dats len fin0) = do
-    reset <- isTxStreamReset s
-    -- RFC 9000 Sec 3.3: no STREAM frame for a stream in "Reset Sent".
-    if reset
-        then when fin0 $ syncFinTx s
-        else do
-            fin <- packFin conn s fin0
-            if len < limitation
-                then sendStreamSmall conn s off dats fin len
-                else sendStreamLarge conn s off dats fin
-
-sendStreamSmall
-    :: Connection -> Stream -> Offset -> [StreamData] -> Bool -> Int -> IO ()
-sendStreamSmall conn s0 off0 dats0 fin0 len0 = do
-    let sid0 = streamId s0
-        frame0 = StreamF sid0 off0 dats0 fin0
-        sb = if fin0 then (s0 :) else id
-    (frames, streams, carried) <-
-        loop s0 frame0 (len0 + streamFrameMaxOverhead) id sb (s0 :)
-    ready <- isConnection1RTTReady conn
-    let lvl
-            | ready = RTT1Level
-            | otherwise = RTT0Level
-    construct conn lvl frames False
-        >>= sendPacket conn . withStreamResets (streamResets carried)
-    mapM_ syncFinTx streams
+-- | Sending what the streams have queued, once the congestion window has
+--   room for it.  Taken from the queue only then: waiting, it stays there,
+--   and the sender goes back to anything else that comes up meanwhile.
+sendStreams :: Connection -> IO ()
+sendStreams conn = do
+    maxSiz <- getMaxPacketSize conn
+    r <-
+        atomically $
+            (Just . Just <$> takePingSTM ldcc)
+                `orElse` (Just Nothing <$ checkWindowOpenSTM ldcc maxSiz)
+                `orElse` (Nothing <$ elsewhere)
+    case r of
+        Nothing -> return ()
+        -- A probe for the handshake, which STREAM frames are not.
+        Just (Just lvl)
+            | lvl `elem` [InitialLevel, HandshakeLevel] -> sendPingPacket conn lvl
+        Just mx -> do
+            msf <- takeStreamFrames conn streamBudget
+            case msf of
+                -- All of it was for reset streams: the probe is still owed.
+                Nothing -> mapM_ (sendPingPacket conn) mx
+                Just StreamFrames{..} -> do
+                    ready <- isConnection1RTTReady conn
+                    let lvl
+                            | ready = RTT1Level
+                            | otherwise = RTT0Level
+                    spkts <- construct conn lvl sfFrames False
+                    sendBuilt conn Nothing maxSiz mx $
+                        withStreamResets (streamResets sfCarried) spkts
+                    mapM_ syncFinTx sfFinished
   where
-    tryPeek = do
-        mx <- tryPeekSendStreamQ conn
-        case mx of
-            Nothing -> do
-                yield
-                tryPeekSendStreamQ conn >>= dropReset
-            Just _ -> dropReset mx
-    -- What a reset stream has queued goes nowhere; see 'sendTxStreamData'.
-    dropReset mx = case mx of
-        Just (TxStreamData s1 _ _ _ fin1) -> do
-            reset <- isTxStreamReset s1
-            if reset
-                then do
-                    _ <- takeSendStreamQ conn -- cf tryPeek
-                    when fin1 $ syncFinTx s1
-                    tryPeek
-                else return mx
-        Nothing -> return mx
-    loop
-        :: Stream
-        -> Frame
-        -> Int
-        -> ([Frame] -> [Frame])
-        -> ([Stream] -> [Stream])
-        -> ([Stream] -> [Stream])
-        -> IO ([Frame], [Stream], [Stream])
-    loop s frame total build sb cb = do
-        mx <- tryPeek
-        case mx of
-            Nothing -> return (build [frame], sb [], cb [])
-            Just (TxStreamData s1 off1 dats1 len1 fin1) -> do
-                -- Entries of the same stream are merged into one frame,
-                -- any other stream needs a frame of its own.
-                -- Merged only where it follows on.
-                let sid = streamId s
-                    sid1 = streamId s1
-                    (off, dats) = case frame of
-                        StreamF _ o d _ -> (o, d)
-                        _ -> error "sendStreamSmall"
-                    merged = sid == sid1 && off + fromIntegral (totalLen dats) == off1
-                    cost
-                        | merged = len1
-                        | otherwise = len1 + streamFrameMaxOverhead
-                    total1 = cost + total
-                if total1 < limitation
-                    then do
-                        _ <- takeSendStreamQ conn -- cf tryPeek
-                        fin1' <- packFin conn s1 fin1 -- must be after takeSendStreamQ
-                        if merged
-                            then do
-                                let frame1 = StreamF sid off (dats ++ dats1) fin1'
-                                    sb1 = if fin1' then sb . (s1 :) else sb
-                                loop s1 frame1 total1 build sb1 cb
-                            else do
-                                let frame1 = StreamF sid1 off1 dats1 fin1'
-                                    build1 = build . (frame :)
-                                    sb1 = if fin1' then sb . (s1 :) else sb
-                                loop s1 frame1 total1 build1 sb1 (cb . (s1 :))
-                    else return (build [frame], sb [], cb [])
-
-sendStreamLarge
-    :: Connection -> Stream -> Offset -> [ByteString] -> Bool -> IO ()
-sendStreamLarge conn s off0 dats0 fin0 = do
-    loop off0 dats0
-    when fin0 $ syncFinTx s
-  where
-    sid = streamId s
-    loop _ [] = return ()
-    loop off dats = do
-        reset <- isTxStreamReset s
-        unless reset $ send off dats
-    send off dats = do
-        let (dats1, dats2) = splitChunks dats
-            len = totalLen dats1
-        let fin = fin0 && null dats2
-            frame = StreamF sid off dats1 fin
-        ready <- isConnection1RTTReady conn
-        let lvl
-                | ready = RTT1Level
-                | otherwise = RTT0Level
-        construct conn lvl [frame] False
-            >>= sendPacket conn . withStreamResets (streamResets [s])
-        loop (off + fromIntegral len) dats2
-
--- Typical case: [3, 1024, 1024, 1024, 200]
-splitChunks :: [ByteString] -> ([ByteString], [ByteString])
-splitChunks bs0 = loop bs0 0 id
-  where
-    loop [] _ build = let curr = build [] in (curr, [])
-    loop bbs@(b : bs) siz0 build
-        | siz <= threshold = let build' = build . (b :) in loop bs siz build'
-        | siz <= limitation = let curr = build [b] in (curr, bs)
-        | len > limitation =
-            let (u, b') = BS.splitAt (limitation - siz0) b
-                curr = build [u]
-                bs' = b' : bs
-             in (curr, bs')
-        | otherwise = let curr = build [] in (curr, bbs)
-      where
-        len = BS.length b
-        siz = siz0 + len
+    ldcc = connLDCC conn
+    -- Control frames go out first, and the end is for the sender loop.
+    elsewhere =
+        connectionEndedSTM conn
+            `orElse` (isEmptyOutputSTM conn >>= check . not)
 
 ----------------------------------------------------------------
 
