@@ -1,31 +1,14 @@
-module Network.QUIC.Types.Exception where
+module Network.QUIC.Types.Exception (
+    module Network.QMux.Types.Exception,
+    module Network.QUIC.Types.Exception,
+) where
 
-import Control.Exception qualified as E
-import Network.TLS qualified as TLS
+import qualified Control.Exception as E
 
-import Network.QUIC.Imports
+import Network.QMux.Types.Exception
 import Network.QUIC.Types.Error
 import Network.QUIC.Types.Frame
 import Network.QUIC.Types.Packet
-
--- | User level exceptions for QUIC.
-data QUICException
-    = ConnectionIsClosed ReasonPhrase
-    | TransportErrorIsReceived TransportError ReasonPhrase
-    | TransportErrorIsSent TransportError ReasonPhrase
-    | ApplicationProtocolErrorIsReceived ApplicationProtocolError ReasonPhrase
-    | ApplicationProtocolErrorIsSent ApplicationProtocolError ReasonPhrase
-    | ConnectionIsTimeout String
-    | ConnectionIsReset
-    | StreamIsClosed
-    | HandshakeFailed TLS.AlertDescription -- failed in my side
-    | VersionIsUnknown Word32
-    | NoVersionIsSpecified
-    | VersionNegotiationFailed
-    | BadThingHappen E.SomeException
-    deriving (Show)
-
-instance E.Exception QUICException
 
 data InternalControl
     = MustNotReached
