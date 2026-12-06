@@ -39,7 +39,7 @@ streamFrameMaxOverhead =
 --   is queued.  Entries are merged into one frame where they follow on in
 --   the same stream.  An entry too large for the room left is split, and
 --   the rest put back in its place, unless the room is too small to bother.
-takeStreamFrames :: Connection -> Int -> IO (Maybe StreamFrames)
+takeStreamFrames :: HasSession c => c -> Int -> IO (Maybe StreamFrames)
 takeStreamFrames conn budget = go id Nothing [] 0
   where
     -- The frames done, the one being filled, the streams whose FIN is among
@@ -120,7 +120,7 @@ minPiece :: Int
 minPiece = 32
 
 -- | Taking the FIN queued right after, if it is for the same stream.
-packFin :: Connection -> Stream -> Bool -> IO Bool
+packFin :: HasSession c => c -> Stream -> Bool -> IO Bool
 packFin _ _ True = return True
 packFin conn s False = do
     mx <- tryPeekSendStreamQ conn

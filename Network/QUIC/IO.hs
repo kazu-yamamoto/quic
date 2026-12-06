@@ -8,20 +8,19 @@ import qualified Data.ByteString as BS
 import Network.Control
 
 import Network.QUIC.Connection
-import Network.QUIC.Connector
 import Network.QUIC.Imports
 import Network.QUIC.Stream
 import Network.QUIC.Types
 
 -- | Creating a bidirectional stream.
-stream :: Connection -> IO Stream
+stream :: HasSession c => c -> IO Stream
 stream conn = do
     -- FLOW CONTROL: MAX_STREAMS: send: respecting peer's limit
     sid <- waitMyNewStreamId conn
     addStream conn sid
 
 -- | Creating a unidirectional stream.
-unidirectionalStream :: Connection -> IO Stream
+unidirectionalStream :: HasSession c => c -> IO Stream
 unidirectionalStream conn = do
     -- FLOW CONTROL: MAX_STREAMS: send: respecting peer's limit
     sid <- waitMyNewUniStreamId conn
@@ -31,14 +30,14 @@ unidirectionalStream conn = do
 --   the 'STM' action succeeds.
 --
 --   @since 0.4.0
-streamWith :: Connection -> STM a -> IO (Either a Stream)
+streamWith :: HasSession c => c -> STM a -> IO (Either a Stream)
 streamWith conn giveUp =
     waitMyNewStreamIdWith conn giveUp >>= traverse (addStream conn)
 
 -- | 'unidirectionalStream' which gives up as 'streamWith' does.
 --
 --   @since 0.4.0
-unidirectionalStreamWith :: Connection -> STM a -> IO (Either a Stream)
+unidirectionalStreamWith :: HasSession c => c -> STM a -> IO (Either a Stream)
 unidirectionalStreamWith conn giveUp =
     waitMyNewUniStreamIdWith conn giveUp >>= traverse (addStream conn)
 
@@ -56,7 +55,7 @@ data Blocked
 
 -- | Counting and queueing at once, so that the offset given is the
 --   stream's next one and the queue holds a stream's data in order.
-queueTx :: Connection -> Stream -> [StreamData] -> Int -> STM ()
+queueTx :: HasSession c => c -> Stream -> [StreamData] -> Int -> STM ()
 queueTx conn s dats len = do
     off <- addTxStreamData s len
     addTxData conn len
@@ -66,7 +65,7 @@ queueTx conn s dats len = do
 queueFin :: Stream -> IO ()
 queueFin s = atomically $ do
     off <- addTxStreamData s 0
-    putSendStreamQSTM (streamConnection s) $ TxStreamData s off [] 0 True
+    putSendStreamQSTM (streamSession s) $ TxStreamData s off [] 0 True
 
 -- | Sending a list of data in the stream.
 sendStreamMany :: Stream -> [ByteString] -> IO ()
@@ -90,7 +89,7 @@ sendStreamManyWith s dats0 giveUp = do
     when sclosed $ E.throwIO StreamIsClosed
     flowControl dats0 (totalLen dats0) False
   where
-    conn = streamConnection s
+    conn = streamSession s
     -- 0-RTT goes through here too.  It used to take the other road: the
     -- data went straight onto the queue and the window was told about it
     -- afterwards, so a resuming client spent a connection window it had not
@@ -130,7 +129,7 @@ sendStreamManyWith s dats0 giveUp = do
                     return $ Right (n, dats2)
                 Left blocked -> return $ Left blocked
 
-sendBlocked :: Connection -> Blocked -> IO ()
+sendBlocked :: HasSession c => c -> Blocked -> IO ()
 sendBlocked conn blocked = sendControl conn frames
   where
     frames = case blocked of
@@ -154,7 +153,7 @@ split n0 dats0 = loop n0 dats0 id
 
 checkBlocked :: Stream -> Int -> Bool -> STM (Either Blocked Int)
 checkBlocked s len wait = do
-    let conn = streamConnection s
+    let conn = streamSession s
     checkConnectionEndSTM conn
     strmFlow <- readStreamFlowTx s
     connFlow <- readConnectionFlowTx conn
@@ -215,14 +214,14 @@ closeStream s =
 closeStreamWith
     :: Stream -> ApplicationProtocolError -> STM a -> IO (Either a ())
 closeStreamWith s aerr giveUp = do
-    let conn = streamConnection s
+    let conn = streamSession s
         sid = streamId s
         -- A unidirectional stream of the peer's has no sending side here.
         -- Sending a FIN on it anyway made the peer close the connection with
         -- STREAM_STATE_ERROR, so that one could not be closed at all.
         receiveOnly =
-            (isClient conn && isServerInitiatedUnidirectional sid)
-                || (isServer conn && isClientInitiatedUnidirectional sid)
+            (sessionIsClient conn && isServerInitiatedUnidirectional sid)
+                || (sessionIsServer conn && isClientInitiatedUnidirectional sid)
     closed <- (||) <$> transportClosed conn <*> isConnectionEnded conn
     sclosed <- isTxStreamClosed s
     r <-
@@ -244,11 +243,11 @@ closeStreamWith s aerr giveUp = do
 --   keep of it ('departStream') is settled and dropped.
 stopUnfinished :: Stream -> ApplicationProtocolError -> IO ()
 stopUnfinished s aerr = do
-    let conn = streamConnection s
+    let conn = streamSession s
         sid = streamId s
         sendOnly =
-            (isClient conn && isClientInitiatedUnidirectional sid)
-                || (isServer conn && isServerInitiatedUnidirectional sid)
+            (sessionIsClient conn && isClientInitiatedUnidirectional sid)
+                || (sessionIsServer conn && isServerInitiatedUnidirectional sid)
     closed <- (||) <$> transportClosed conn <*> isConnectionEnded conn
     final <- rxFinal <$> getRxBounds s
     unless (sendOnly || closed || isJust final) $ stopStream s aerr
@@ -286,10 +285,10 @@ releaseStream s = do
         -- FLOW CONTROL: MAX_STREAMS: recv: announcing my limit properly
         unless kept $ releasePeerStream conn $ streamId s
   where
-    conn = streamConnection s
+    conn = streamSession s
 
 -- | Accepting a stream initiated by the peer.
-acceptStream :: Connection -> IO Stream
+acceptStream :: HasSession c => c -> IO Stream
 acceptStream conn = do
     InpStream s <- takeInput conn
     return s
@@ -298,7 +297,7 @@ acceptStream conn = do
 --   ended connection is told as by 'acceptStream'.
 --
 --   @since 0.4.0
-acceptStreamWith :: Connection -> STM a -> IO (Either a Stream)
+acceptStreamWith :: HasSession c => c -> STM a -> IO (Either a Stream)
 acceptStreamWith conn giveUp =
     atomically $
         (Right . fromInput <$> takeInputSTM conn) `orElse` (Left <$> giveUp)
@@ -317,7 +316,7 @@ recvStream s n = do
     bs <- takeRecvStreamQwithSize s n
     let len = BS.length bs
         sid = streamId s
-        conn = streamConnection s
+        conn = streamSession s
     -- FLOW CONTROL: MAX_STREAM_DATA: recv: announcing my limit properly
     mxs <- updateStreamFlowRx s len
     case mxs of
@@ -348,7 +347,7 @@ recvStreamWith s n giveUp = do
 --   This is an alternative of 'closeStream'.
 resetStream :: Stream -> ApplicationProtocolError -> IO ()
 resetStream s aerr = do
-    let conn = streamConnection s
+    let conn = streamSession s
     let sid = streamId s
     sclosed <- isTxStreamClosed s
     unless sclosed $ do
@@ -368,7 +367,7 @@ resetStream s aerr = do
 --   'closeStream' should be called later.
 stopStream :: Stream -> ApplicationProtocolError -> IO ()
 stopStream s aerr = do
-    let conn = streamConnection s
+    let conn = streamSession s
     let sid = streamId s
     sclosed <- isRxStreamClosed s
     unless sclosed $ do
@@ -378,29 +377,29 @@ stopStream s aerr = do
 -- | Sending a DATAGRAM frame to the peer.
 --   If the datagram is larger than the peer's @max_datagram_frame_size@
 --   an exception is thrown.
-sendDatagram :: Connection -> ByteString -> IO ()
+sendDatagram :: HasSession c => c -> ByteString -> IO ()
 sendDatagram conn = tSendDatagram $ sessionTransport $ toSession conn
 
 -- | Receiving a DATAGRAM frame.
 --   This blocks until a DATAGRAM frame is received.
-recvDatagram :: Connection -> IO ByteString
+recvDatagram :: HasSession c => c -> IO ByteString
 recvDatagram = atomically . recvDatagramSTM
 
 -- | Receive all available DATAGRAM frames.
 --   This function is non-blocking.
-recvDatagramMany :: Connection -> IO [ByteString]
+recvDatagramMany :: HasSession c => c -> IO [ByteString]
 recvDatagramMany = atomically . flushDatagramQSTM . recvDatagramQ . toSession
 
 -- | Receiving a DATAGRAM frame in STM.
 --
 --   @since 0.3.10
-recvDatagramSTM :: Connection -> STM ByteString
+recvDatagramSTM :: HasSession c => c -> STM ByteString
 recvDatagramSTM conn =
     readDatagramQSTM (recvDatagramQ $ toSession conn) `orElse` waitFinishedSTM conn
 
 -- | 'recvDatagram' which gives up once the 'STM' action succeeds.
 --
 --   @since 0.4.0
-recvDatagramWith :: Connection -> STM a -> IO (Either a ByteString)
+recvDatagramWith :: HasSession c => c -> STM a -> IO (Either a ByteString)
 recvDatagramWith conn giveUp =
     atomically $ (Right <$> recvDatagramSTM conn) `orElse` (Left <$> giveUp)
