@@ -62,9 +62,6 @@ module Network.QUIC.Stream (
     tableStreams,
     insertStream,
     deleteStream,
-    insertCryptoStreams,
-    deleteCryptoStream,
-    lookupCryptoStream,
 ) where
 
 import Network.QUIC.Stream.Misc

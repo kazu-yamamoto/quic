@@ -166,7 +166,7 @@ spec = do
                         (addStream clientConn sid)
                         ( do
                             setPeerParameters clientConn $ params 10
-                            resetTxStreamLimits clientConn $ params 10
+                            resetTxStreamLimits clientConn $ parametersLimits $ params 10
                         )
                 txfLimit <$> atomically (readStreamFlowTx strm)
             filter (/= 10) limits `shouldBe` []

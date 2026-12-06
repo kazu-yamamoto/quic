@@ -307,6 +307,22 @@ data Transport = Transport
     -- ^ Whether the transport has closed, sending nothing more.
     }
 
+-- | The transport parameters the stream layer goes by (RFC 9000 Sec 18.2):
+--   what QUIC and QMux both exchange.
+data Limits = Limits
+    { limMaxData :: Int64
+    , limMaxStreamDataBidiLocal :: Int64
+    , limMaxStreamDataBidiRemote :: Int64
+    , limMaxStreamDataUni :: Int64
+    , limMaxStreamsBidi :: Int64
+    , limMaxStreamsUni :: Int64
+    }
+    deriving (Eq, Show)
+
+-- | What the peer allows before it has said.
+zeroLimits :: Limits
+zeroLimits = Limits 0 0 0 0 0 0
+
 -- | Hooks of the stream layer, for testing.
 data StreamHooks = StreamHooks
     { shResetReceived :: Stream -> ApplicationProtocolError -> IO ()
@@ -320,8 +336,8 @@ data Session = Session
     { sessionRole       :: Role
     , sessionTransport  :: Transport
     , sessionHooks      :: StreamHooks
-    , sessionMyParameters :: Parameters
-    , peerParameters    :: IORef Parameters
+    , sessionMyLimits   :: Limits
+    , peerLimits        :: IORef Limits
     , inputQ            :: InputQ
     , sendStreamQ       :: SendStreamQ
     , recvDatagramQ     :: DatagramQ
@@ -348,10 +364,9 @@ data Session = Session
     -- ^ What 'connEnd' was made of, as thrown.
     }
 
-newSession :: Role -> Parameters -> DatagramQ -> Transport -> StreamHooks -> IO Session
-newSession sessionRole myParameters recvDatagramQ sessionTransport sessionHooks = do
-    let sessionMyParameters = myParameters
-    peerParameters    <- newIORef baseParameters
+newSession :: Role -> Limits -> DatagramQ -> Transport -> StreamHooks -> IO Session
+newSession sessionRole sessionMyLimits recvDatagramQ sessionTransport sessionHooks = do
+    peerLimits        <- newIORef zeroLimits
     inputQ            <- newTQueueIO
     sendStreamQ       <- newTQueueIO
     streamTable       <- newTVarIO emptyStreamTable
@@ -363,7 +378,7 @@ newSession sessionRole myParameters recvDatagramQ sessionTransport sessionHooks 
     peerOpened        <- newIORef (newOpenedStreams peerConcurrency)
     peerUniOpened     <- newIORef (newOpenedStreams peerUniConcurrency)
     flowTx            <- newTVarIO (newTxFlow 0) -- limit is set in Handshake
-    flowRx            <- newIORef (newRxFlow $ initialMaxData myParameters)
+    flowRx            <- newIORef (newRxFlow $ limMaxData sessionMyLimits)
     peerLimitsReset   <- newTVarIO 0
     connEnd           <- newTVarIO Nothing
     connEndCause      <- newTVarIO Nothing
@@ -372,8 +387,8 @@ newSession sessionRole myParameters recvDatagramQ sessionTransport sessionHooks 
     peer
         | sessionRole == Client = Server
         | otherwise = Client
-    peerConcurrency = newConcurrency peer Bidirectional (initialMaxStreamsBidi myParameters)
-    peerUniConcurrency = newConcurrency peer Unidirectional (initialMaxStreamsUni myParameters)
+    peerConcurrency = newConcurrency peer Bidirectional (limMaxStreamsBidi sessionMyLimits)
+    peerUniConcurrency = newConcurrency peer Unidirectional (limMaxStreamsUni sessionMyLimits)
 {- FOURMOLU_ENABLE -}
 
 -- | What has a stream layer: a connection of any transport, or the
@@ -431,10 +446,13 @@ data Connection = Connection
     , myParameters      :: Parameters
     , myCIDDB           :: IORef CIDDB
     , -- Peer
-      peerCIDDB         :: TVar CIDDB
+      peerParameters    :: IORef Parameters
+    , peerCIDDB         :: TVar CIDDB
     , peerInfo          :: IORef PeerInfo
     , -- Queues
       cryptoQ           :: CryptoQ
+    , connCryptoStreams :: TVar StreamTable
+    -- ^ The streams of CRYPTO frames, by packet number space
     , outputQ           :: OutputQ
     , pathResponseRate  :: Rate
     , queuedControls    :: TVar Int
@@ -557,10 +575,12 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     -- Mine
     myCIDDB           <- newIORef (newCIDDB myCID)
     -- Peer
+    peerParameters    <- newIORef baseParameters
     peerCIDDB         <- newTVarIO (newCIDDB peerCID)
     -- Queues
-    connSession       <- newSession rl myParameters connRecvDatagramQ (mkTransport conn) streamHooks
+    connSession       <- newSession rl (parametersLimits myParameters) connRecvDatagramQ (mkTransport conn) streamHooks
     cryptoQ           <- newTQueueIO
+    connCryptoStreams <- newTVarIO emptyStreamTable
     outputQ           <- newTQueueIO
     pathResponseRate  <- newRate
     queuedControls    <- newTVarIO 0
@@ -886,3 +906,15 @@ sendControl c = tSendControl $ sessionTransport $ toSession c
 -- | Whether the transport has closed, sending nothing more.
 transportClosed :: HasSession c => c -> IO Bool
 transportClosed c = tIsClosed $ sessionTransport $ toSession c
+
+-- | What the stream layer goes by of the transport parameters.
+parametersLimits :: Parameters -> Limits
+parametersLimits params =
+    Limits
+        { limMaxData = initialMaxData params
+        , limMaxStreamDataBidiLocal = initialMaxStreamDataBidiLocal params
+        , limMaxStreamDataBidiRemote = initialMaxStreamDataBidiRemote params
+        , limMaxStreamDataUni = initialMaxStreamDataUni params
+        , limMaxStreamsBidi = initialMaxStreamsBidi params
+        , limMaxStreamsUni = initialMaxStreamsUni params
+        }

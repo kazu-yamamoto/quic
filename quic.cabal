@@ -48,6 +48,7 @@ library
         Network.QUIC.Config
         Network.QUIC.Connection
         Network.QUIC.Connection.Crypto
+        Network.QUIC.Connection.CryptoStream
         Network.QUIC.Connection.Migration
         Network.QUIC.Connection.Misc
         Network.QUIC.Connection.PacketNumber

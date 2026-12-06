@@ -13,20 +13,15 @@ module Network.QUIC.Connection.StreamTable (
     Arrival (..),
     noteRxArrival,
     initialRxMaxStreamData,
-    setupCryptoStreams,
-    clearCryptoStream,
-    getCryptoStream,
 ) where
 
 import Control.Concurrent.STM
 import qualified Network.QUIC.Types.Int64Map as IntMap
 import qualified Network.QUIC.Types.Int64Set as IntSet
 
-import Network.QUIC.Connection.Misc
 import Network.QUIC.Connection.Queue
 import Network.QUIC.Connection.Types
 import Network.QUIC.Imports
-import Network.QUIC.Parameters
 import Network.QUIC.Stream
 import Network.QUIC.Types
 
@@ -67,15 +62,15 @@ addStream conn@(toSession -> Session{..}) sid = do
     strm <-
         if sessionIsClient conn
             then do
-                serverParams <- getPeerParameters conn
+                serverParams <- readIORef peerLimits
                 let txLim = serverInitial sid serverParams
-                let clientParams = sessionMyParameters
+                let clientParams = sessionMyLimits
                     rxLim = clientInitial sid clientParams
                 newStream (toSession conn) sid txLim rxLim
             else do
-                clientParams <- getPeerParameters conn
+                clientParams <- readIORef peerLimits
                 let txLim = clientInitial sid clientParams
-                    serverParams = sessionMyParameters
+                    serverParams = sessionMyLimits
                     rxLim = serverInitial sid serverParams
                 newStream (toSession conn) sid txLim rxLim
     added <- atomically $ do
@@ -86,7 +81,7 @@ addStream conn@(toSession -> Session{..}) sid = do
 
 -- | 0-RTT rejected (RFC 9001 Sec 4.6.2): the streams the client opened
 --   under the remembered limits are held to what the server gives now.
-resetTxStreamLimits :: HasSession c => c -> Parameters -> IO ()
+resetTxStreamLimits :: HasSession c => c -> Limits -> IO ()
 resetTxStreamLimits (toSession -> Session{..}) serverParams = do
     -- With the parameters already set.
     strms <- atomically $ do
@@ -199,36 +194,18 @@ initialRxMaxStreamData conn sid
     | sessionIsClient conn = clientInitial sid params
     | otherwise = serverInitial sid params
   where
-    params = sessionMyParameters (toSession conn)
+    params = sessionMyLimits (toSession conn)
 
-clientInitial :: StreamId -> Parameters -> Int64
+clientInitial :: StreamId -> Limits -> Int64
 clientInitial sid params
-    | isClientInitiatedBidirectional sid = initialMaxStreamDataBidiLocal params
-    | isServerInitiatedBidirectional sid = initialMaxStreamDataBidiRemote params
+    | isClientInitiatedBidirectional sid = limMaxStreamDataBidiLocal params
+    | isServerInitiatedBidirectional sid = limMaxStreamDataBidiRemote params
     -- intentionally not using isServerInitiatedUnidirectional
-    | otherwise = initialMaxStreamDataUni params
+    | otherwise = limMaxStreamDataUni params
 
-serverInitial :: StreamId -> Parameters -> Int64
+serverInitial :: StreamId -> Limits -> Int64
 serverInitial sid params
-    | isServerInitiatedBidirectional sid = initialMaxStreamDataBidiLocal params
-    | isClientInitiatedBidirectional sid = initialMaxStreamDataBidiRemote params
+    | isServerInitiatedBidirectional sid = limMaxStreamDataBidiLocal params
+    | isClientInitiatedBidirectional sid = limMaxStreamDataBidiRemote params
     -- intentionally not using isClientInitiatedUnidirectional
-    | otherwise = initialMaxStreamDataUni params
-
-----------------------------------------------------------------
-
-setupCryptoStreams :: HasSession c => c -> IO ()
-setupCryptoStreams conn@(toSession -> Session{..}) = do
-    stbl0 <- readTVarIO streamTable
-    stbl <- insertCryptoStreams (toSession conn) stbl0
-    atomically $ writeTVar streamTable stbl
-
-clearCryptoStream :: HasSession c => c -> EncryptionLevel -> IO ()
-clearCryptoStream (toSession -> Session{..}) lvl =
-    atomically $ modifyTVar' streamTable $ deleteCryptoStream lvl
-
-----------------------------------------------------------------
-
-getCryptoStream :: HasSession c => c -> EncryptionLevel -> IO (Maybe Stream)
-getCryptoStream (toSession -> Session{..}) lvl =
-    lookupCryptoStream lvl <$> readTVarIO streamTable
+    | otherwise = limMaxStreamDataUni params

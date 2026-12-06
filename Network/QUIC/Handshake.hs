@@ -343,7 +343,7 @@ setPeerParams conn ctx peerExts = do
             resetTxMaxData conn $ initialMaxData params
             resetTxMaxStreams conn $ initialMaxStreamsBidi params
             resetTxUniMaxStreams conn $ initialMaxStreamsUni params
-            resetTxStreamLimits conn params
+            resetTxStreamLimits conn $ parametersLimits params
         case statelessResetToken params of
             Nothing -> return ()
             Just srt -> setPeerStatelessResetToken conn srt

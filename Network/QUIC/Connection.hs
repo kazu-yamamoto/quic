@@ -1,6 +1,7 @@
 module Network.QUIC.Connection (
     module Network.QUIC.Connection.PacketNumber,
     module Network.QUIC.Connection.Crypto,
+    module Network.QUIC.Connection.CryptoStream,
     module Network.QUIC.Connection.Migration,
     module Network.QUIC.Connection.Misc,
     module Network.QUIC.Connection.State,
@@ -15,6 +16,7 @@ module Network.QUIC.Connection (
 ) where
 
 import Network.QUIC.Connection.Crypto
+import Network.QUIC.Connection.CryptoStream
 import Network.QUIC.Connection.Migration
 import Network.QUIC.Connection.Misc
 import Network.QUIC.Connection.PacketNumber
