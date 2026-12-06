@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 module Network.QUIC.Socket (
     serverSocket,
@@ -7,16 +8,25 @@ module Network.QUIC.Socket (
     natRebinding,
     connectOrBind,
     udpGSO,
+    enableGRO,
+    recvDatagramsWith,
 ) where
 
 import qualified Control.Exception as E
+import Control.Concurrent.STM (STM)
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
+import Data.ByteString.Internal (fromForeignPtr, toForeignPtr0)
+import Data.Int (Int32)
 import Data.Word (Word8)
-import Foreign.Ptr (Ptr)
+import Foreign.ForeignPtr (mallocForeignPtrBytes, withForeignPtr)
+import Foreign.Ptr (Ptr, castPtr)
+import Foreign.Storable (peek)
+import qualified Network.Socket.ByteString as NSB
 #if defined(linux_HOST_OS)
 import Control.Monad (void)
 import Data.ByteString.Internal (unsafeCreate)
 import Data.Word (Word16)
-import Foreign.Ptr (castPtr)
 import Foreign.Storable (poke)
 #endif
 import Data.IP (IP, toSockAddr)
@@ -114,3 +124,47 @@ udpGSO = Just $ \s sa buf len seg ->
 #else
 udpGSO = Nothing
 #endif
+
+-- | Asking the kernel to hand over the datagrams of one sender that arrive
+--   back to back at once (UDP GRO, Linux 5.0), for 'recvDatagramsWith' to
+--   take apart.  Whether it will.
+enableGRO :: Socket -> IO Bool
+#if defined(linux_HOST_OS)
+enableGRO s =
+    -- SOL_UDP and UDP_GRO
+    (True <$ setSocketOption s (SockOpt 17 104) 1)
+        `E.catch` \(_ :: E.IOException) -> return False
+#else
+enableGRO _ = return False
+#endif
+
+-- | Receiving the datagrams which arrived together, with their sender:
+--   one, or several where GRO is on ('enableGRO'), all of the same size
+--   but the last.  The receive gives up once the 'STM' action succeeds.
+recvDatagramsWith
+    :: Bool -> Socket -> STM a -> IO (Either a ([ByteString], SockAddr))
+recvDatagramsWith False s giveUp =
+    fmap (\(bs, sa) -> ([bs], sa)) <$> NSB.recvFromWith s 2048 giveUp
+recvDatagramsWith True s giveUp = do
+    -- Not cleared: only what is received is looked at.
+    fptr <- mallocForeignPtrBytes groBufferSize
+    withReadable s giveUp $ withForeignPtr fptr $ \ptr -> do
+        (sa, len, cmsgs, _) <- recvBufMsg s [(ptr, groBufferSize)] 64 mempty
+        siz <- segmentSize cmsgs
+        return (segments siz $ fromForeignPtr fptr 0 len, sa)
+  where
+    -- The size of the datagrams put together, if they were.
+    segmentSize cmsgs = case lookupCmsg (CmsgId 17 104) cmsgs of
+        Just (Cmsg _ dat)
+            | BS.length dat >= 4 -> do
+                let (fp, _) = toForeignPtr0 dat
+                n <- withForeignPtr fp $ \p -> peek (castPtr p) :: IO Int32
+                return $ fromIntegral n
+        _ -> return 0
+    segments siz bs
+        | siz <= 0 || BS.length bs <= siz = [bs]
+        | otherwise = let (x, rest) = BS.splitAt siz bs in x : segments siz rest
+
+-- | What GRO puts together at most: a UDP datagram's worth.
+groBufferSize :: Int
+groBufferSize = 65535

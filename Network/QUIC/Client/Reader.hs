@@ -18,7 +18,6 @@ import qualified Data.ByteString as BS
 import Data.Functor (($>))
 import Data.List (intersect)
 import Network.Socket (Socket, isClosedSocketError)
-import qualified Network.Socket.ByteString as NSB
 
 import Network.QUIC.Common
 import Network.QUIC.Connection
@@ -52,15 +51,14 @@ readerClient retired s0 conn = handleLogUnit logAction $ (`E.finally` leave) $ d
     -- The socket is bound when it is made ('connectOrBind').
     connected <- getSockConnected conn
     peersa0 <- peerSockAddr <$> getPathInfo conn
-    let recv giveUp
-            | connected = NSB.recvWith s0 2048 giveUp
-            | otherwise = do
-                r <- NSB.recvFromWith s0 2048 giveUp
-                case r of
-                    Left a -> return $ Left a
-                    Right (bs, peersa)
-                        | peersa /= peersa0 -> recv giveUp
-                        | otherwise -> return $ Right bs
+    gro <- enableGRO s0
+    let recv giveUp = do
+            r <- recvDatagramsWith gro s0 giveUp
+            case r of
+                Left a -> return $ Left a
+                Right (bss, peersa)
+                    | not connected && peersa /= peersa0 -> recv giveUp
+                    | otherwise -> return $ Right bss
     loop recv
   where
     -- A socket 'rebind' swapped out is nobody's but the retired list's,
@@ -89,11 +87,12 @@ readerClient retired s0 conn = handleLogUnit logAction $ (`E.finally` leave) $ d
             -- timed out and sent on it closed, so the connection ended
             -- with EBADF instead.
             Left Ended -> return ()
-            Right bs -> do
+            Right bss -> do
                 now <- getTimeMicrosecond
                 let quicBit = greaseQuicBit $ getMyParameters conn
-                pkts <- decodePackets bs (not quicBit)
-                mapM_ (putQ now) pkts
+                forM_ bss $ \bs -> do
+                    pkts <- decodePackets bs (not quicBit)
+                    mapM_ (putQ now) pkts
                 loop recv
     -- An error such as ECONNREFUSED, from an ICMP message on a connected
     -- socket, used to end the reader and leave the connection deaf until
