@@ -146,6 +146,7 @@ library
         network >=3.2.13,
         network-byte-order >=0.1.7 && <0.2,
         network-control >=0.2 && <0.3,
+        qmux >=0.1 && <0.2,
         ram,
         random >=1.2 && <1.4,
         stm >=2.5 && <2.6,

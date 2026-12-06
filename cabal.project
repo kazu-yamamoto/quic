@@ -1,4 +1,4 @@
-packages: .
+packages: . ../qmux/qmux
 -- time-manager with forkManagedResult is not released yet.
 source-repository-package
   type: git
