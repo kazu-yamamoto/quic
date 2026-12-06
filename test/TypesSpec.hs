@@ -12,6 +12,8 @@ import qualified System.Timeout as Timeout
 import Test.Hspec
 import Test.QuickCheck
 
+import Network.TLS.QUIC (toAlertDescription)
+
 import Network.QUIC.Internal
 
 -- | A packet that carries nothing but a number, to tell it from the others.
@@ -37,6 +39,14 @@ number rpkt =
 
 spec :: Spec
 spec = do
+    describe "TransportError" $
+        it "shows a CRYPTO_ERROR by the name tls gives its alert" $
+            mapM_
+                ( \n ->
+                    show (TransportError (0x100 + fromIntegral n))
+                        `shouldBe` "TLS" ++ show (toAlertDescription n)
+                )
+                [minBound .. maxBound :: Word8]
     -- Microseconds is 64 bits, but what holds them can still be pushed past
     -- it, and the timers take an Int.
     describe "Microseconds" $ do
