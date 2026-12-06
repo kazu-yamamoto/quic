@@ -393,6 +393,7 @@ makeConnections conf v = do
             (\_ _ -> return ())
             (return undefined)
             genSRT
+            quicTransport
     initializeCoder clientConn InitialLevel $ initialSecrets ver serverCID
     serverConn <-
         serverConnection
@@ -410,6 +411,7 @@ makeConnections conf v = do
             (\_ _ -> return ())
             (readRecvQSTM q)
             genSRT
+            quicTransport
     initializeCoder serverConn InitialLevel $ initialSecrets ver serverCID
     ----
     return (clientConn, serverConn)

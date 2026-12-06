@@ -70,13 +70,13 @@ addStream conn@(toSession -> Session{..}) sid = do
             then do
                 serverParams <- getPeerParameters conn
                 let txLim = serverInitial sid serverParams
-                let clientParams = getMyParameters conn
+                let clientParams = sessionMyParameters
                     rxLim = clientInitial sid clientParams
                 newStream conn sid txLim rxLim
             else do
                 clientParams <- getPeerParameters conn
                 let txLim = clientInitial sid clientParams
-                    serverParams = getMyParameters conn
+                    serverParams = sessionMyParameters
                     rxLim = serverInitial sid serverParams
                 newStream conn sid txLim rxLim
     added <- atomically $ do
@@ -199,7 +199,7 @@ initialRxMaxStreamData conn sid
     | isClient conn = clientInitial sid params
     | otherwise = serverInitial sid params
   where
-    params = getMyParameters conn
+    params = sessionMyParameters (toSession conn)
 
 clientInitial :: StreamId -> Parameters -> Int64
 clientInitial sid params

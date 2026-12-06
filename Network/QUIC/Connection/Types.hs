@@ -27,6 +27,7 @@ import Network.Control (
  )
 import Network.Socket (SockAddr, Socket)
 import Network.TLS.QUIC
+import System.IO (fixIO)
 import qualified System.ThreadManager as T
 import System.Watchdog (Watchdog, WatchdogFor (..))
 import qualified System.Watchdog as W
@@ -295,11 +296,25 @@ newPathInfo' pathSocket peerSockAddr = do
 
 ----------------------------------------------------------------
 
+-- | What the stream layer asks of the transport under it.
+data Transport = Transport
+    { tSendControl :: [Frame] -> IO ()
+    -- ^ Sending frames of the stream layer, such as MAX_DATA or
+    --   RESET_STREAM.  The transport picks the packet they go in.
+    , tSendDatagram :: ByteString -> IO ()
+    -- ^ Sending a DATAGRAM frame, or throwing why it cannot go.
+    , tIsClosed :: IO Bool
+    -- ^ Whether the transport has closed, sending nothing more.
+    }
+
 {- FOURMOLU_DISABLE -}
 -- | The stream layer of a connection, which QUIC and QMux share: the
 --   streams, their flow control and the queues to and from them.
 data Session = Session
     { sessionRole       :: Role
+    , sessionTransport  :: Transport
+    , sessionMyParameters :: Parameters
+    , peerParameters    :: IORef Parameters
     , inputQ            :: InputQ
     , sendStreamQ       :: SendStreamQ
     , recvDatagramQ     :: DatagramQ
@@ -326,8 +341,10 @@ data Session = Session
     -- ^ What 'connEnd' was made of, as thrown.
     }
 
-newSession :: Role -> Parameters -> DatagramQ -> IO Session
-newSession sessionRole myParameters recvDatagramQ = do
+newSession :: Role -> Parameters -> DatagramQ -> Transport -> IO Session
+newSession sessionRole myParameters recvDatagramQ sessionTransport = do
+    let sessionMyParameters = myParameters
+    peerParameters    <- newIORef baseParameters
     inputQ            <- newTQueueIO
     sendStreamQ       <- newTQueueIO
     streamTable       <- newTVarIO emptyStreamTable
@@ -407,8 +424,7 @@ data Connection = Connection
     , myParameters      :: Parameters
     , myCIDDB           :: IORef CIDDB
     , -- Peer
-      peerParameters    :: IORef Parameters
-    , peerCIDDB         :: TVar CIDDB
+      peerCIDDB         :: TVar CIDDB
     , peerInfo          :: IORef PeerInfo
     , -- Queues
       cryptoQ           :: CryptoQ
@@ -519,8 +535,10 @@ newConnection
     -> Send
     -> Recv
     -> (CID -> StatelessResetToken)
+    -> (Connection -> Transport)
     -> IO Connection
-newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugLog connQLog connHooks connSocket peerInfo connRecvQ connRecvDatagramQ ~connSend ~connRecv genStatelessResetToken = do
+-- The transport is made from the connection being made, so lazily.
+newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugLog connQLog connHooks connSocket peerInfo connRecvQ connRecvDatagramQ ~connSend ~connRecv genStatelessResetToken mkTransport = fixIO $ \ ~conn -> do
     connState         <- newConnState rl
     -- Manage
     readers           <- T.newThreadManager
@@ -532,10 +550,9 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     -- Mine
     myCIDDB           <- newIORef (newCIDDB myCID)
     -- Peer
-    peerParameters    <- newIORef baseParameters
     peerCIDDB         <- newTVarIO (newCIDDB peerCID)
     -- Queues
-    connSession       <- newSession rl myParameters connRecvDatagramQ
+    connSession       <- newSession rl myParameters connRecvDatagramQ (mkTransport conn)
     cryptoQ           <- newTQueueIO
     outputQ           <- newTQueueIO
     pathResponseRate  <- newRate
@@ -620,6 +637,7 @@ clientConnection
     -> Send
     -> Recv
     -> (CID -> StatelessResetToken)
+    -> (Connection -> Transport)
     -> IO Connection
 clientConnection ClientConfig{..} verInfo myAuthCIDs peerAuthCIDs =
     newConnection Client ccParameters' verInfo myAuthCIDs peerAuthCIDs
@@ -644,6 +662,7 @@ serverConnection
     -> Send
     -> Recv
     -> (CID -> StatelessResetToken)
+    -> (Connection -> Transport)
     -> IO Connection
 serverConnection ServerConfig{..} verInfo myAuthCIDs peerAuthCIDs =
     newConnection Server scParameters' verInfo myAuthCIDs peerAuthCIDs
@@ -847,3 +866,11 @@ instance WatchdogFor Idle where
 -- | Throwing why the connection ended, if it has.
 checkConnectionEndSTM :: Connection -> STM ()
 checkConnectionEndSTM conn = waitFinishedSTM conn `orElse` return ()
+
+-- | Sending frames of the stream layer through its transport.
+sendControl :: HasSession c => c -> [Frame] -> IO ()
+sendControl c = tSendControl $ sessionTransport $ toSession c
+
+-- | Whether the transport has closed, sending nothing more.
+transportClosed :: HasSession c => c -> IO Bool
+transportClosed c = tIsClosed $ sessionTransport $ toSession c

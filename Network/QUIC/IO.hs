@@ -10,7 +10,6 @@ import Network.Control
 import Network.QUIC.Connection
 import Network.QUIC.Connector
 import Network.QUIC.Imports
-import Network.QUIC.Parameters
 import Network.QUIC.Stream
 import Network.QUIC.Types
 
@@ -113,14 +112,7 @@ sendStreamManyWith s dats0 giveUp = do
                 | n < len -> flowControl dats2 (len - n) False
                 | otherwise -> return $ Right ()
             Right (Left blocked) -> do
-                -- Read each time round rather than once: the handshake may
-                -- finish while we are waiting for the window, and a BLOCKED
-                -- frame at a level we have no keys for goes nowhere.
-                ready <- isConnection1RTTReady conn
-                let lvl
-                        | ready = RTT1Level
-                        | otherwise = RTT0Level
-                sendBlocked conn lvl blocked
+                sendBlocked conn blocked
                 flowControl dats len True
       where
         queueing = do
@@ -138,8 +130,8 @@ sendStreamManyWith s dats0 giveUp = do
                     return $ Right (n, dats2)
                 Left blocked -> return $ Left blocked
 
-sendBlocked :: Connection -> EncryptionLevel -> Blocked -> IO ()
-sendBlocked conn lvl blocked = sendFrames conn lvl frames
+sendBlocked :: Connection -> Blocked -> IO ()
+sendBlocked conn blocked = sendControl conn frames
   where
     frames = case blocked of
         StrmBlocked strm n -> [StreamDataBlocked (streamId strm) n]
@@ -231,7 +223,7 @@ closeStreamWith s aerr giveUp = do
         receiveOnly =
             (isClient conn && isServerInitiatedUnidirectional sid)
                 || (isServer conn && isClientInitiatedUnidirectional sid)
-    closed <- (||) <$> isConnectionClosed conn <*> isConnectionEnded conn
+    closed <- (||) <$> transportClosed conn <*> isConnectionEnded conn
     sclosed <- isTxStreamClosed s
     r <-
         if receiveOnly || closed || sclosed
@@ -257,7 +249,7 @@ stopUnfinished s aerr = do
         sendOnly =
             (isClient conn && isClientInitiatedUnidirectional sid)
                 || (isServer conn && isServerInitiatedUnidirectional sid)
-    closed <- (||) <$> isConnectionClosed conn <*> isConnectionEnded conn
+    closed <- (||) <$> transportClosed conn <*> isConnectionEnded conn
     final <- rxFinal <$> getRxBounds s
     unless (sendOnly || closed || isJust final) $ stopStream s aerr
 
@@ -290,10 +282,7 @@ releaseStream s = do
             mx <- updateFlowRx conn owed
             case mx of
                 Nothing -> return ()
-                Just newMax -> do
-                    sendFrames conn RTT1Level [MaxData newMax]
-                    fire conn (Microseconds 50000) $
-                        sendFrames conn RTT1Level [MaxData newMax]
+                Just newMax -> sendControl conn [MaxData newMax]
         -- FLOW CONTROL: MAX_STREAMS: recv: announcing my limit properly
         unless kept $ releasePeerStream conn $ streamId s
   where
@@ -333,18 +322,12 @@ recvStream s n = do
     mxs <- updateStreamFlowRx s len
     case mxs of
         Nothing -> return ()
-        Just newMax -> do
-            sendFrames conn RTT1Level [MaxStreamData sid newMax]
-            fire conn (Microseconds 50000) $
-                sendFrames conn RTT1Level [MaxStreamData sid newMax]
+        Just newMax -> sendControl conn [MaxStreamData sid newMax]
     -- FLOW CONTROL: MAX_DATA: recv: announcing my limit properly
     mxc <- updateFlowRx conn $ fromIntegral len
     case mxc of
         Nothing -> return ()
-        Just newMax -> do
-            sendFrames conn RTT1Level [MaxData newMax]
-            fire conn (Microseconds 50000) $
-                sendFrames conn RTT1Level [MaxData newMax]
+        Just newMax -> sendControl conn [MaxData newMax]
     return bs
 
 -- | 'Network.QUIC.recvStream' which gives up once the 'STM' action
@@ -370,9 +353,7 @@ resetStream s aerr = do
     sclosed <- isTxStreamClosed s
     unless sclosed $ do
         finalSize <- resetTxStream s
-        lvl <- getEncryptionLevel conn
-        let frame = ResetStream sid aerr finalSize
-        putOutput conn $ OutControl lvl [frame]
+        sendControl conn [ResetStream sid aerr finalSize]
     stopUnfinished s aerr
     -- Outside the guard above: whether or not the RESET_STREAM goes out, we
     -- are done with the stream, and 'recvStream' has to say so rather than
@@ -392,41 +373,13 @@ stopStream s aerr = do
     sclosed <- isRxStreamClosed s
     unless sclosed $ do
         setRxStreamClosed s
-        lvl <- getEncryptionLevel conn
-        let frame = StopSending sid aerr
-        putOutput conn $ OutControl lvl [frame]
+        sendControl conn [StopSending sid aerr]
 
 -- | Sending a DATAGRAM frame to the peer.
 --   If the datagram is larger than the peer's @max_datagram_frame_size@
 --   an exception is thrown.
 sendDatagram :: Connection -> ByteString -> IO ()
-sendDatagram conn dat = do
-    -- Determine the send level from connection readiness state rather than
-    -- the encryptionLevel TVar, which is not set to RTT0Level during 0-RTT.
-    ready1rtt <- isConnection1RTTReady conn
-    lvl <-
-        if ready1rtt
-            then return RTT1Level
-            else do
-                ready0rtt <- isConnection0RTTReady conn
-                if ready0rtt
-                    then return RTT0Level
-                    else E.throwIO $ ConnectionIsClosed "Cannot send DATAGRAM"
-    limitBytes <- maxDatagramFrameSize <$> getPeerParameters conn
-    when (limitBytes == 0) $
-        E.throwIO $
-            ConnectionIsClosed "DATAGRAM not supported by peer"
-    let frameOverhead = 1 + BS.length (encodeInt (fromIntegral $ BS.length dat))
-    when (fromIntegral (BS.length dat + frameOverhead) > limitBytes) $
-        E.throwIO $
-            ConnectionIsClosed "DATAGRAM size violation"
-    -- RFC 9221 Sec 5: a DATAGRAM frame cannot be split across packets.
-    room <- subtract packetOverhead <$> getMaxPacketSize conn
-    when (BS.length dat + frameOverhead > room) $
-        E.throwIO $
-            ConnectionIsClosed "DATAGRAM too large for a packet"
-    let frame = Datagram False dat
-    putOutput conn $ OutControl lvl [frame]
+sendDatagram conn = tSendDatagram $ sessionTransport $ toSession conn
 
 -- | Receiving a DATAGRAM frame.
 --   This blocks until a DATAGRAM frame is received.

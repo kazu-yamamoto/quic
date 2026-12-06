@@ -400,6 +400,7 @@ createServerConnection conf@ServerConfig{..} dispatch Accept{..} = do
                 send
                 recv
                 (genStatelessReset dispatch)
+                quicTransport
         flip E.onException (setDead conn >> freeResources conn) $ do
             setupGSO conn scUseGSO $ do
                 PeerInfo pinfo _ <- readIORef piref

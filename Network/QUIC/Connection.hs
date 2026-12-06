@@ -10,6 +10,7 @@ module Network.QUIC.Connection (
     module Network.QUIC.Connection.RateControl,
     module Network.QUIC.Connection.Role,
     module Network.QUIC.Connection.Timeout,
+    module Network.QUIC.Connection.Transport,
     module Network.QUIC.Connection.Types,
 ) where
 
@@ -24,4 +25,5 @@ import Network.QUIC.Connection.State
 import Network.QUIC.Connection.Stream
 import Network.QUIC.Connection.StreamTable
 import Network.QUIC.Connection.Timeout
+import Network.QUIC.Connection.Transport
 import Network.QUIC.Connection.Types
