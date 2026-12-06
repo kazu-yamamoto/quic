@@ -296,6 +296,80 @@ newPathInfo' pathSocket peerSockAddr = do
 ----------------------------------------------------------------
 
 {- FOURMOLU_DISABLE -}
+-- | The stream layer of a connection, which QUIC and QMux share: the
+--   streams, their flow control and the queues to and from them.
+data Session = Session
+    { sessionRole       :: Role
+    , inputQ            :: InputQ
+    , sendStreamQ       :: SendStreamQ
+    , recvDatagramQ     :: DatagramQ
+    , streamTable       :: TVar StreamTable
+    , -- | What a stream the application has closed still owes the
+      -- connection's window, for as long as the peer has not finished it.
+      -- See 'Network.QUIC.Connection.StreamTable.departStream'.
+      departedStreams   :: TVar (Int64Map Departed)
+    , myStreamId        :: TVar Concurrency -- C:0 S:1
+    , myUniStreamId     :: TVar Concurrency -- C:2 S:3
+    , peerStreamId      :: IORef Concurrency -- C:1 S:0
+    , peerUniStreamId   :: IORef Concurrency -- C:3 S:2
+    , peerOpened        :: IORef OpenedStreams -- C:1 S:0
+    , peerUniOpened     :: IORef OpenedStreams -- C:3 S:2
+    , flowTx            :: TVar TxFlow
+    , flowRx            :: IORef RxFlow
+    , peerLimitsReset   :: TVar Int
+    -- ^ How many times 'Network.QUIC.Connection.StreamTable.resetTxStreamLimits'
+    --   has run, for a stream being added to tell it missed one.
+    , connEnd           :: TVar (Maybe E.SomeException)
+    -- ^ Why the connection ended, however it did: what a wait on the
+    --   connection throws.  The first reason recorded stays.
+    , connEndCause      :: TVar (Maybe E.SomeException)
+    -- ^ What 'connEnd' was made of, as thrown.
+    }
+
+newSession :: Role -> Parameters -> DatagramQ -> IO Session
+newSession sessionRole myParameters recvDatagramQ = do
+    inputQ            <- newTQueueIO
+    sendStreamQ       <- newTQueueIO
+    streamTable       <- newTVarIO emptyStreamTable
+    departedStreams   <- newTVarIO IntMap.empty
+    myStreamId        <- newTVarIO (newConcurrency sessionRole Bidirectional 0)
+    myUniStreamId     <- newTVarIO (newConcurrency sessionRole Unidirectional 0)
+    peerStreamId      <- newIORef peerConcurrency
+    peerUniStreamId   <- newIORef peerUniConcurrency
+    peerOpened        <- newIORef (newOpenedStreams peerConcurrency)
+    peerUniOpened     <- newIORef (newOpenedStreams peerUniConcurrency)
+    flowTx            <- newTVarIO (newTxFlow 0) -- limit is set in Handshake
+    flowRx            <- newIORef (newRxFlow $ initialMaxData myParameters)
+    peerLimitsReset   <- newTVarIO 0
+    connEnd           <- newTVarIO Nothing
+    connEndCause      <- newTVarIO Nothing
+    return Session{..}
+  where
+    peer
+        | sessionRole == Client = Server
+        | otherwise = Client
+    peerConcurrency = newConcurrency peer Bidirectional (initialMaxStreamsBidi myParameters)
+    peerUniConcurrency = newConcurrency peer Unidirectional (initialMaxStreamsUni myParameters)
+{- FOURMOLU_ENABLE -}
+
+-- | What has a stream layer: a connection of any transport, or the
+--   layer itself.
+class HasSession c where
+    toSession :: c -> Session
+
+instance HasSession Session where
+    toSession = id
+
+instance HasSession Connection where
+    toSession = connSession
+
+sessionIsClient :: HasSession c => c -> Bool
+sessionIsClient c = sessionRole (toSession c) == Client
+
+sessionIsServer :: HasSession c => c -> Bool
+sessionIsServer c = sessionRole (toSession c) == Server
+
+{- FOURMOLU_DISABLE -}
 -- | A quic connection to carry multiple streams.
 data Connection = Connection
     { connState         :: ConnState
@@ -310,7 +384,8 @@ data Connection = Connection
     , connRecv          :: ~Recv -- ~ for testing
     -- Manage
     , connRecvQ         :: RecvQ
-    , connRecvDatagramQ :: DatagramQ
+    , connSession       :: Session
+    -- ^ The stream layer
     , connSocket        :: IORef (Socket, TVar Bool)
     -- ^ The socket and the variable which retires its reader: setting it
     --   tells the reader that the socket is not its to read any more.
@@ -336,8 +411,7 @@ data Connection = Connection
     , peerCIDDB         :: TVar CIDDB
     , peerInfo          :: IORef PeerInfo
     , -- Queues
-      inputQ            :: InputQ
-    , cryptoQ           :: CryptoQ
+      cryptoQ           :: CryptoQ
     , outputQ           :: OutputQ
     , pathResponseRate  :: Rate
     , queuedControls    :: TVar Int
@@ -351,36 +425,15 @@ data Connection = Connection
     , peerReceived      :: Array EncryptionLevel (IORef Int64Set)
     -- ^ The packet numbers processed, by space, kept within
     --   'Network.QUIC.Connection.PacketNumber.receivedWindow' of the largest.
-    , streamTable       :: TVar StreamTable
-    , -- | What a stream the application has closed still owes the
-      -- connection's window, for as long as the peer has not finished it.
-      -- See 'Network.QUIC.Connection.StreamTable.departStream'.
-      departedStreams   :: TVar (Int64Map Departed)
-    , myStreamId        :: TVar Concurrency -- C:0 S:1
-    , myUniStreamId     :: TVar Concurrency -- C:2 S:3
-    , peerStreamId      :: IORef Concurrency -- C:1 S:0
-    , peerUniStreamId   :: IORef Concurrency -- C:3 S:2
-    , peerOpened        :: IORef OpenedStreams -- C:1 S:0
-    , peerUniOpened     :: IORef OpenedStreams -- C:3 S:2
-    , flowTx            :: TVar TxFlow
-    , flowRx            :: IORef RxFlow
     , migrationState    :: TVar MigrationState
     , sentRetirePriorTo :: IORef Bool
     , minIdleTimeout    :: IORef Microseconds
     , bytesTx           :: IORef Int64
     , bytesRx           :: IORef Int64
     , connDone          :: TVar Bool
-    , peerLimitsReset   :: TVar Int
-    -- ^ How many times 'Network.QUIC.Connection.StreamTable.resetTxStreamLimits'
-    --   has run, for a stream being added to tell it missed one.
     , connAbortRequest  :: TVar (Maybe E.SomeException)
     -- ^ How 'Network.QUIC.Connection.Misc.requestEnd' asked the connection
     --   to end, for its protocol threads to act on.
-    , connEnd           :: TVar (Maybe E.SomeException)
-    -- ^ Why the connection ended, however it did: what a wait on the
-    --   connection throws.  The first reason recorded stays.
-    , connEndCause      :: TVar (Maybe E.SomeException)
-    -- ^ What 'connEnd' was made of, as thrown.
     , connAckElicitingSent :: TVar Bool
     , connIdle :: Watchdog Idle
     -- ^ The idle timer (RFC 9000 10.1): one watchdog for the connection.
@@ -482,7 +535,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     peerParameters    <- newIORef baseParameters
     peerCIDDB         <- newTVarIO (newCIDDB peerCID)
     -- Queues
-    inputQ            <- newTQueueIO
+    connSession       <- newSession rl myParameters connRecvDatagramQ
     cryptoQ           <- newTQueueIO
     outputQ           <- newTQueueIO
     pathResponseRate  <- newRate
@@ -492,26 +545,13 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     -- State
     peerPacketNumber  <- newPerSpace 0
     peerReceived      <- newPerSpace IntSet.empty
-    streamTable       <- newTVarIO emptyStreamTable
-    departedStreams   <- newTVarIO IntMap.empty
-    myStreamId        <- newTVarIO (newConcurrency rl Bidirectional 0)
-    myUniStreamId     <- newTVarIO (newConcurrency rl Unidirectional 0)
-    peerStreamId      <- newIORef peerConcurrency
-    peerUniStreamId   <- newIORef peerUniConcurrency
-    peerOpened        <- newIORef (newOpenedStreams peerConcurrency)
-    peerUniOpened     <- newIORef (newOpenedStreams peerUniConcurrency)
-    flowTx            <- newTVarIO (newTxFlow 0) -- limit is set in Handshake
-    flowRx            <- newIORef (newRxFlow $ initialMaxData myParameters)
     migrationState    <- newTVarIO NonMigration
     sentRetirePriorTo <- newIORef False
     minIdleTimeout    <- newIORef (milliToMicro $ maxIdleTimeout myParameters)
     bytesTx           <- newIORef 0
     bytesRx           <- newIORef 0
     connDone          <- newTVarIO False
-    peerLimitsReset   <- newTVarIO 0
     connAbortRequest  <- newTVarIO Nothing
-    connEnd           <- newTVarIO Nothing
-    connEndCause      <- newTVarIO Nothing
     connAckElicitingSent <- newTVarIO False
     -- Filled in by 'Network.QUIC.Connection.Misc.setupIdle'.
     connIdle <- W.newWatchdog $ Idle (return Nothing) (return False) (return ())
@@ -557,11 +597,6 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
         | otherwise = defaultServerRoleInfo
     myCID = fromJust $ initSrcCID myAuthCIDs
     peerCID = fromJust $ initSrcCID peerAuthCIDs
-    peer
-        | isclient = Server
-        | otherwise = Client
-    peerConcurrency = newConcurrency peer Bidirectional (initialMaxStreamsBidi myParameters)
-    peerUniConcurrency = newConcurrency peer Unidirectional (initialMaxStreamsUni myParameters)
     bufsiz = maximumUdpPayloadSize
 {- FOURMOLU_ENABLE -}
 
@@ -673,7 +708,6 @@ data Shared = Shared
     , sharedCloseReceived :: TVar (Maybe ReasonPhrase)
     -- ^ The reason of a CONNECTION_CLOSE(NO_ERROR) from the peer
     , shared1RTTReady :: IORef Bool
-    , sharedSendStreamQ :: SendStreamQ
     }
 
 newShared :: IO Shared
@@ -681,7 +715,6 @@ newShared = do
     sharedCloseSent <- newIORef False
     sharedCloseReceived <- newTVarIO Nothing
     shared1RTTReady <- newIORef False
-    sharedSendStreamQ <- newTQueueIO
     return Shared{..}
 
 ----------------------------------------------------------------
@@ -703,12 +736,13 @@ isPeerClosed conn = isJust <$> readTVarIO (sharedCloseReceived $ shared conn)
 -- | Recording why the connection ended, unless a reason is recorded
 --   already.  Asynchronous exceptions say nothing of why: they are the
 --   connection being taken down after it ended.
-setConnectionEnd :: Connection -> E.SomeException -> IO ()
+setConnectionEnd :: HasSession c => c -> E.SomeException -> IO ()
 setConnectionEnd conn se = atomically $ do
-    old <- readTVar $ connEnd conn
+    let sess = toSession conn
+    old <- readTVar $ connEnd sess
     when (isNothing old) $ do
-        writeTVar (connEnd conn) $ Just reason
-        writeTVar (connEndCause conn) $ Just cause
+        writeTVar (connEnd sess) $ Just reason
+        writeTVar (connEndCause sess) $ Just cause
   where
     -- The connection taken down from outside: recorded too, or whatever
     -- waits on it was never woken, and told as a failure.  Rethrown by
@@ -722,8 +756,8 @@ setConnectionEnd conn se = atomically $ do
 
 -- | What the connection's end was made of, as thrown, if it has ended; an
 --   asynchronous exception wrapped in 'BadThingHappen'.
-connectionEndCause :: Connection -> IO (Maybe E.SomeException)
-connectionEndCause conn = readTVarIO $ connEndCause conn
+connectionEndCause :: HasSession c => c -> IO (Maybe E.SomeException)
+connectionEndCause conn = readTVarIO $ connEndCause $ toSession conn
 
 -- | What a wait on the connection is told: what the application knows.
 endReason :: E.SomeException -> E.SomeException
@@ -756,8 +790,8 @@ exitedNormally e = E.throwIO e
 endedNormally :: E.SomeException
 endedNormally = E.toException $ ConnectionIsClosed "connection is closed"
 
-isConnectionEnded :: Connection -> IO Bool
-isConnectionEnded conn = isJust <$> readTVarIO (connEnd conn)
+isConnectionEnded :: HasSession c => c -> IO Bool
+isConnectionEnded conn = isJust <$> readTVarIO (connEnd $ toSession conn)
 
 -- | Waiting until the connection has finished, however it did, and then
 --   throwing why: what 'Network.QUIC.acceptStream', 'Network.QUIC.recvStream'
@@ -765,8 +799,8 @@ isConnectionEnded conn = isJust <$> readTVarIO (connEnd conn)
 --   composed with a wait of the caller's own to give up on that wait.
 --
 --   @since 0.3.25
-waitFinishedSTM :: Connection -> STM a
-waitFinishedSTM conn = readTVar (connEnd conn) >>= maybe retry throwSTM
+waitFinishedSTM :: HasSession c => c -> STM a
+waitFinishedSTM conn = readTVar (connEnd $ toSession conn) >>= maybe retry throwSTM
 
 -- | Returning once the server this connection belongs to is told to stop
 --   ('scInstallShutdownHandler' or 'Network.QUIC.Server.stop'), to finish what it is doing.
@@ -778,8 +812,8 @@ waitServerStoppingSTM :: Connection -> STM ()
 waitServerStoppingSTM conn = join $ readTVar $ connServerStopping conn
 
 -- | Waiting for the connection to end, without throwing.
-connectionEndedSTM :: Connection -> STM ()
-connectionEndedSTM conn = readTVar (connEnd conn) >>= check . isJust
+connectionEndedSTM :: HasSession c => c -> STM ()
+connectionEndedSTM conn = readTVar (connEnd $ toSession conn) >>= check . isJust
 
 -- | Telling the idle timer that an ack-eliciting packet was sent.
 ackElicitingSent :: Connection -> IO ()

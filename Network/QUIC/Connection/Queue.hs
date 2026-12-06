@@ -10,22 +10,22 @@ import Network.QUIC.Types
 
 ----------------------------------------------------------------
 
-takeInput :: Connection -> IO Input
+takeInput :: HasSession c => c -> IO Input
 takeInput = atomically . takeInputSTM
 
-takeInputSTM :: Connection -> STM Input
-takeInputSTM conn = readTQueue (inputQ conn) `orElse` waitFinishedSTM conn
+takeInputSTM :: HasSession c => c -> STM Input
+takeInputSTM conn = readTQueue (inputQ $ toSession conn) `orElse` waitFinishedSTM conn
 
 -- | Waiting until 'Network.QUIC.acceptStream' would not block: a stream
 --   the peer opened is waiting, or the connection has ended.
 --
 --   @since 0.3.25
-waitAcceptableSTM :: Connection -> STM ()
+waitAcceptableSTM :: HasSession c => c -> STM ()
 waitAcceptableSTM conn =
-    void (peekTQueue $ inputQ conn) `orElse` connectionEndedSTM conn
+    void (peekTQueue $ inputQ $ toSession conn) `orElse` connectionEndedSTM conn
 
-putInput :: Connection -> Input -> IO ()
-putInput conn inp = atomically $ writeTQueue (inputQ conn) inp
+putInput :: HasSession c => c -> Input -> IO ()
+putInput conn inp = atomically $ writeTQueue (inputQ $ toSession conn) inp
 
 ----------------------------------------------------------------
 
@@ -109,28 +109,28 @@ takeRetransSTM conn lvl = do
 
 ----------------------------------------------------------------
 
-takeSendStreamQ :: Connection -> IO TxStreamData
-takeSendStreamQ conn = atomically $ readTQueue $ sharedSendStreamQ $ shared conn
+takeSendStreamQ :: HasSession c => c -> IO TxStreamData
+takeSendStreamQ conn = atomically $ readTQueue $ sendStreamQ $ toSession conn
 
-takeSendStreamQSTM :: Connection -> STM TxStreamData
-takeSendStreamQSTM conn = readTQueue $ sharedSendStreamQ $ shared conn
+takeSendStreamQSTM :: HasSession c => c -> STM TxStreamData
+takeSendStreamQSTM conn = readTQueue $ sendStreamQ $ toSession conn
 
-tryPeekSendStreamQ :: Connection -> IO (Maybe TxStreamData)
-tryPeekSendStreamQ conn = atomically $ tryPeekTQueue $ sharedSendStreamQ $ shared conn
+tryPeekSendStreamQ :: HasSession c => c -> IO (Maybe TxStreamData)
+tryPeekSendStreamQ conn = atomically $ tryPeekTQueue $ sendStreamQ $ toSession conn
 
 -- | Putting back, in place of what was taken, the part of it that did
 --   not fit: it stays ahead of what the stream queued after it.
-replaceSendStreamQ :: Connection -> TxStreamData -> IO ()
+replaceSendStreamQ :: HasSession c => c -> TxStreamData -> IO ()
 replaceSendStreamQ conn rest = atomically $ do
-    let q = sharedSendStreamQ $ shared conn
+    let q = sendStreamQ $ toSession conn
     _ <- readTQueue q
     unGetTQueue q rest
 
-putSendStreamQSTM :: Connection -> TxStreamData -> STM ()
-putSendStreamQSTM conn = writeTQueue (sharedSendStreamQ $ shared conn)
+putSendStreamQSTM :: HasSession c => c -> TxStreamData -> STM ()
+putSendStreamQSTM conn = writeTQueue (sendStreamQ $ toSession conn)
 
-putSendStreamQ :: Connection -> TxStreamData -> IO ()
-putSendStreamQ conn out = atomically $ writeTQueue (sharedSendStreamQ $ shared conn) out
+putSendStreamQ :: HasSession c => c -> TxStreamData -> IO ()
+putSendStreamQ conn out = atomically $ writeTQueue (sendStreamQ $ toSession conn) out
 
-isEmptyStreamSTM :: Connection -> STM Bool
-isEmptyStreamSTM conn = isEmptyTQueue $ sharedSendStreamQ $ shared conn
+isEmptyStreamSTM :: HasSession c => c -> STM Bool
+isEmptyStreamSTM conn = isEmptyTQueue $ sendStreamQ $ toSession conn

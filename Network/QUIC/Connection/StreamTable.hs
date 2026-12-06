@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Network.QUIC.Connection.StreamTable (
     createStream,
@@ -46,8 +47,8 @@ claimPeerStream :: Connection -> StreamId -> IO Bool
 claimPeerStream conn sid = atomicModifyIORef' ref claim
   where
     ref
-        | isUnidirectional sid = peerUniOpened conn
-        | otherwise = peerOpened conn
+        | isUnidirectional sid = peerUniOpened (toSession conn)
+        | otherwise = peerOpened (toSession conn)
     claim os@OpenedStreams{..}
         | sid >= openedNext =
             let skipped = IntSet.fromDistinctAscList [openedNext, openedNext + 4 .. sid - 4]
@@ -57,10 +58,10 @@ claimPeerStream conn sid = atomicModifyIORef' ref claim
         | otherwise = (os, False)
 
 findStream :: Connection -> StreamId -> IO (Maybe Stream)
-findStream Connection{..} sid = lookupStream sid <$> readTVarIO streamTable
+findStream (toSession -> Session{..}) sid = lookupStream sid <$> readTVarIO streamTable
 
 addStream :: Connection -> StreamId -> IO Stream
-addStream conn@Connection{..} sid = do
+addStream conn@(toSession -> Session{..}) sid = do
     -- Read before the parameters: if a reset runs after the read, the
     -- stream is made again from the parameters it set.
     resets <- readTVarIO peerLimitsReset
@@ -87,7 +88,7 @@ addStream conn@Connection{..} sid = do
 -- | 0-RTT rejected (RFC 9001 Sec 4.6.2): the streams the client opened
 --   under the remembered limits are held to what the server gives now.
 resetTxStreamLimits :: Connection -> Parameters -> IO ()
-resetTxStreamLimits Connection{..} serverParams = do
+resetTxStreamLimits (toSession -> Session{..}) serverParams = do
     -- With the parameters already set.
     strms <- atomically $ do
         modifyTVar' peerLimitsReset (+ 1)
@@ -99,7 +100,7 @@ resetTxStreamLimits Connection{..} serverParams = do
                 serverInitial sid serverParams
 
 delStream :: Connection -> Stream -> IO ()
-delStream Connection{..} strm =
+delStream (toSession -> Session{..}) strm =
     atomically $ modifyTVar' streamTable $ deleteStream $ streamId strm
 
 ----------------------------------------------------------------
@@ -126,12 +127,12 @@ departStream conn strm = do
     consumed <- getRxConsumed strm
     lim <- getRxMaxStreamData strm
     atomically $ do
-        modifyTVar' (streamTable conn) $ deleteStream sid
+        modifyTVar' (streamTable (toSession conn)) $ deleteStream sid
         owed <- takeRxOwedSTM strm consumed
         RxBounds{..} <- getRxBoundsSTM strm
         let kept = not sendOnly && isNothing rxFinal
         when kept $
-            modifyTVar' (departedStreams conn) $
+            modifyTVar' (departedStreams (toSession conn)) $
                 IntMap.insert sid $
                     Departed rxHighest lim
         return (owed, kept)
@@ -162,7 +163,7 @@ data Arrival
 -- what moves on a live stream either, the tail a RESET_STREAM gives up: it
 -- is counted as credited here, or 'departStream' could credit it again.
 noteRxArrival :: Connection -> StreamId -> Int64 -> Bool -> Bool -> IO Arrival
-noteRxArrival Connection{..} sid end fin unread = atomically $ do
+noteRxArrival (toSession -> Session{..}) sid end fin unread = atomically $ do
     found <- lookupStream sid <$> readTVar streamTable
     case found of
         Just strm -> do
@@ -217,17 +218,17 @@ serverInitial sid params
 ----------------------------------------------------------------
 
 setupCryptoStreams :: Connection -> IO ()
-setupCryptoStreams conn@Connection{..} = do
+setupCryptoStreams conn@(toSession -> Session{..}) = do
     stbl0 <- readTVarIO streamTable
     stbl <- insertCryptoStreams conn stbl0
     atomically $ writeTVar streamTable stbl
 
 clearCryptoStream :: Connection -> EncryptionLevel -> IO ()
-clearCryptoStream Connection{..} lvl =
+clearCryptoStream (toSession -> Session{..}) lvl =
     atomically $ modifyTVar' streamTable $ deleteCryptoStream lvl
 
 ----------------------------------------------------------------
 
 getCryptoStream :: Connection -> EncryptionLevel -> IO (Maybe Stream)
-getCryptoStream Connection{..} lvl =
+getCryptoStream (toSession -> Session{..}) lvl =
     lookupCryptoStream lvl <$> readTVarIO streamTable

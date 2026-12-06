@@ -383,7 +383,7 @@ keepAlive conn = E.bracket_ (change 1) (change (-1))
 workInProgress :: Connection -> IO Bool
 workInProgress conn = do
     busy <- readTVarIO $ connBusy conn
-    strms <- tableStreams <$> readTVarIO (streamTable conn)
+    strms <- tableStreams <$> readTVarIO (streamTable $ toSession conn)
     return $ busy > 0 || any (isBidirectional . streamId) strms
 
 setMinIdleTimeout :: Connection -> Microseconds -> IO ()
@@ -462,7 +462,7 @@ watchAbortRequest conn@Connection{..} giveUp = do
             (Just . Right <$> (readTVar connAbortRequest >>= maybe retry return))
                 -- Not once the connection has ended otherwise: that is why.
                 `orElse` ( Just . Left
-                            <$> ( readTVar connEnd
+                            <$> ( readTVar (connEnd connSession)
                                     >>= STM.check . isNothing
                                     >> giveUp
                                     >> readTVar connDone

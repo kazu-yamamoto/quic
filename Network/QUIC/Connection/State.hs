@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Network.QUIC.Connection.State (
     setConnection0RTTReady,
@@ -158,39 +159,39 @@ waitStateSTM conn@Connection{..} st = ready `orElse` waitFinishedSTM conn
 
 ----------------------------------------------------------------
 
-readConnectionFlowTx :: Connection -> STM TxFlow
-readConnectionFlowTx Connection{..} = readTVar flowTx
+readConnectionFlowTx :: HasSession c => c -> STM TxFlow
+readConnectionFlowTx (toSession -> Session{..}) = readTVar flowTx
 
 ----------------------------------------------------------------
 
-addTxData :: Connection -> Int -> STM ()
-addTxData Connection{..} n = modifyTVar' flowTx add
+addTxData :: HasSession c => c -> Int -> STM ()
+addTxData (toSession -> Session{..}) n = modifyTVar' flowTx add
   where
     add flow = flow{txfSent = txfSent flow + fromIntegral n}
 
-setTxMaxData :: Connection -> Int64 -> IO ()
-setTxMaxData Connection{..} n = atomically $ modifyTVar' flowTx set
+setTxMaxData :: HasSession c => c -> Int64 -> IO ()
+setTxMaxData (toSession -> Session{..}) n = atomically $ modifyTVar' flowTx set
   where
     set flow
         | txfLimit flow < n = flow{txfLimit = n}
         | otherwise = flow
 
 -- | 'setTxMaxData' that may lower: only for 0-RTT rejected.
-resetTxMaxData :: Connection -> Int64 -> IO ()
-resetTxMaxData Connection{..} n =
+resetTxMaxData :: HasSession c => c -> Int64 -> IO ()
+resetTxMaxData (toSession -> Session{..}) n =
     atomically $ modifyTVar' flowTx $ \flow -> flow{txfLimit = n}
 
 ----------------------------------------------------------------
 
-getRxMaxData :: Connection -> IO Int64
-getRxMaxData Connection{..} = rxfLimit <$> readIORef flowRx
+getRxMaxData :: HasSession c => c -> IO Int64
+getRxMaxData (toSession -> Session{..}) = rxfLimit <$> readIORef flowRx
 
-updateFlowRx :: Connection -> Int64 -> IO (Maybe Int64)
-updateFlowRx Connection{..} consumed =
+updateFlowRx :: HasSession c => c -> Int64 -> IO (Maybe Int64)
+updateFlowRx (toSession -> Session{..}) consumed =
     atomicModifyIORef' flowRx $ maybeOpenRxWindow consumed FCTMaxData
 
-checkRxMaxData :: Connection -> Int64 -> IO Bool
-checkRxMaxData Connection{..} len =
+checkRxMaxData :: HasSession c => c -> Int64 -> IO Bool
+checkRxMaxData (toSession -> Session{..}) len =
     atomicModifyIORef' flowRx $ checkRxLimit len
 
 ----------------------------------------------------------------

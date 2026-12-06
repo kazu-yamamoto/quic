@@ -518,7 +518,7 @@ waitResponse conn@Connection{..} pathInfo = do
                 timedOut <- readTVar expired
                 resend <- readTVar again
                 -- The connection ended: no response is waited for.
-                ended <- isJust <$> readTVar connEnd
+                ended <- isJust <$> readTVar (connEnd connSession)
                 if state == RecvResponse || state == MigrationAbandoned || timedOut || ended
                     then do
                         writeTVar migrationState NonMigration

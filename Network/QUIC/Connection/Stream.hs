@@ -1,5 +1,6 @@
 {-# LANGUAGE BinaryLiterals #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Network.QUIC.Connection.Stream (
     getMyStreamId,
@@ -32,7 +33,7 @@ import Network.QUIC.Types
 
 -- | The last stream we opened of the kind 'StreamId' is.
 getMyStreamId :: Connection -> StreamId -> IO Int64
-getMyStreamId Connection{..} sid = do
+getMyStreamId (toSession -> Session{..}) sid = do
     let tvar
             | isUnidirectional sid = myUniStreamId
             | otherwise = myStreamId
@@ -40,25 +41,25 @@ getMyStreamId Connection{..} sid = do
     return $ next - 4
 
 possibleMyStreams :: Connection -> IO Int64
-possibleMyStreams Connection{..} = do
+possibleMyStreams (toSession -> Session{..}) = do
     Concurrency{..} <- readTVarIO myStreamId
     let StreamIdBase base = maxStreams
     return (base - (currentStream !>>. 2))
 
 waitMyNewStreamId :: Connection -> IO StreamId
-waitMyNewStreamId conn@Connection{..} = atomically $ get conn myStreamId
+waitMyNewStreamId conn@(toSession -> Session{..}) = atomically $ get conn myStreamId
 
 waitMyNewUniStreamId :: Connection -> IO StreamId
-waitMyNewUniStreamId conn@Connection{..} = atomically $ get conn myUniStreamId
+waitMyNewUniStreamId conn@(toSession -> Session{..}) = atomically $ get conn myUniStreamId
 
 -- | 'waitMyNewStreamId' which gives up once the 'STM' action succeeds.
 waitMyNewStreamIdWith :: Connection -> STM a -> IO (Either a StreamId)
-waitMyNewStreamIdWith conn@Connection{..} giveUp =
+waitMyNewStreamIdWith conn@(toSession -> Session{..}) giveUp =
     atomically $ (Right <$> get conn myStreamId) `orElse` (Left <$> giveUp)
 
 -- | 'waitMyNewUniStreamId' which gives up once the 'STM' action succeeds.
 waitMyNewUniStreamIdWith :: Connection -> STM a -> IO (Either a StreamId)
-waitMyNewUniStreamIdWith conn@Connection{..} giveUp =
+waitMyNewUniStreamIdWith conn@(toSession -> Session{..}) giveUp =
     atomically $ (Right <$> get conn myUniStreamId) `orElse` (Left <$> giveUp)
 
 get :: Connection -> TVar Concurrency -> STM Int64
@@ -75,18 +76,18 @@ get conn tvar = do
 -- From "Peer", but set it to "My".
 -- So, using "Tx".
 setTxMaxStreams :: Connection -> Int64 -> IO ()
-setTxMaxStreams Connection{..} = set myStreamId
+setTxMaxStreams (toSession -> Session{..}) = set myStreamId
 
 setTxUniMaxStreams :: Connection -> Int64 -> IO ()
-setTxUniMaxStreams Connection{..} = set myUniStreamId
+setTxUniMaxStreams (toSession -> Session{..}) = set myUniStreamId
 
 -- | Setting the limits on the streams I may open even lower: only for
 --   0-RTT rejected.
 resetTxMaxStreams :: Connection -> Int64 -> IO ()
-resetTxMaxStreams Connection{..} = reset myStreamId
+resetTxMaxStreams (toSession -> Session{..}) = reset myStreamId
 
 resetTxUniMaxStreams :: Connection -> Int64 -> IO ()
-resetTxUniMaxStreams Connection{..} = reset myUniStreamId
+resetTxUniMaxStreams (toSession -> Session{..}) = reset myUniStreamId
 
 reset :: TVar Concurrency -> Int64 -> IO ()
 reset tvar mx = atomically $ modifyTVar' tvar $ \conc -> conc{maxStreams = StreamIdBase mx}
@@ -111,20 +112,20 @@ updatePeerStreamId conn sid = do
             || (isServer conn && isClientInitiatedBidirectional sid)
         )
         $ do
-            atomicModifyIORef'' (peerStreamId conn) checkConc
+            atomicModifyIORef'' (peerStreamId (toSession conn)) checkConc
     when
         ( (isClient conn && isServerInitiatedUnidirectional sid)
             || (isServer conn && isClientInitiatedUnidirectional sid)
         )
         $ do
-            atomicModifyIORef'' (peerUniStreamId conn) checkConc
+            atomicModifyIORef'' (peerUniStreamId (toSession conn)) checkConc
   where
     checkConc conc@Concurrency{..}
         | currentStream < sid = conc{currentStream = sid}
         | otherwise = conc
 
 checkRxMaxStreams :: Connection -> StreamId -> IO Bool
-checkRxMaxStreams conn@Connection{..} sid = do
+checkRxMaxStreams conn@(toSession -> Session{..}) sid = do
     Concurrency{..} <- if isClient conn then readForClient else readForServer
     let StreamIdBase base = maxStreams
         ok = sid < base * 4 + streamType
@@ -162,8 +163,8 @@ checkRxMaxStreams conn@Connection{..} sid = do
 checkStreamIdRoom :: Connection -> Direction -> IO (Maybe Int64)
 checkStreamIdRoom conn dir = do
     let ref
-            | dir == Bidirectional = peerStreamId conn
-            | otherwise = peerUniStreamId conn
+            | dir == Bidirectional = peerStreamId (toSession conn)
+            | otherwise = peerUniStreamId (toSession conn)
     atomicModifyIORef' ref checkConc
   where
     checkConc conc@Concurrency{..} =
@@ -215,8 +216,8 @@ setMaxStreams conn dir n0 = do
         Just nms -> sendFrames conn RTT1Level [MaxStreams dir nms]
   where
     ref
-        | dir == Bidirectional = peerStreamId conn
-        | otherwise = peerUniStreamId conn
+        | dir == Bidirectional = peerStreamId (toSession conn)
+        | otherwise = peerUniStreamId (toSession conn)
     -- RFC 9000 Sec 4.6: no more than 2^60 streams.
     n = max 0 $ min n0 (2 ^ (60 :: Int))
     retarget conc@Concurrency{..} =

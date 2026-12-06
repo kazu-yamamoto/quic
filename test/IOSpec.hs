@@ -717,9 +717,10 @@ spec = do
         it "says why the peer ended the connection, not what the application made of it" $ do
             withPipe (DropClientPacket []) $ testPeerReasonWins cc sc waitS
         it
-            "closes a normal end with the application's code, a normal end to a peer told of it" $ do
-            withPipe (DropClientPacket []) $ testNormalClose cc sc waitS True
-            withPipe (DropClientPacket []) $ testNormalClose cc sc waitS False
+            "closes a normal end with the application's code, a normal end to a peer told of it"
+            $ do
+                withPipe (DropClientPacket []) $ testNormalClose cc sc waitS True
+                withPipe (DropClientPacket []) $ testNormalClose cc sc waitS False
         it "wakes a thread waiting on a connection taken down from outside" $ do
             withPipe (DropClientPacket []) $ testTakenDown cc sc waitS
         it "tells the peer before waiting for the application" $ do
@@ -1000,7 +1001,7 @@ testDepartedForgotten cc sc waitS = do
             strm <- acceptStream conn
             _ <- recvStream strm 1
             closeStream strm
-        let departed = length <$> readTVarIO (departedStreams conn)
+        let departed = length <$> readTVarIO (departedStreams $ toSession conn)
             settle :: Int -> IO Int
             settle 0 = departed
             settle k = do
@@ -1035,7 +1036,7 @@ testDepartedBounded cc sc0 waitS = do
         strm <- acceptStream conn
         _ <- recvStream strm 1
         closeStream strm
-        d <- length <$> readTVarIO (departedStreams conn)
+        d <- length <$> readTVarIO (departedStreams $ toSession conn)
         atomicModifyIORef' most $ \m -> (max m d, ())
 
 -- | The server closes each stream as soon as it has read a byte, while the
@@ -1070,7 +1071,7 @@ testFinCrossesClose cc sc0 waitS = do
             strm <- acceptStream conn
             _ <- recvStream strm 1
             closeStream strm
-        let departed = length <$> readTVarIO (departedStreams conn)
+        let departed = length <$> readTVarIO (departedStreams $ toSession conn)
             settle :: Int -> IO Int
             settle 0 = departed
             settle k = do
