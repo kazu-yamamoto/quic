@@ -466,7 +466,7 @@ watchAbortRequest conn@Connection{..} giveUp = do
             (Just . Right <$> (readTVar connAbortRequest >>= maybe retry return))
                 -- Not once the connection has ended otherwise: that is why.
                 `orElse` ( Just . Left
-                            <$> ( readTVar (connEnd connSession)
+                            <$> ( readTVar (sessionEnd connSession)
                                     >>= STM.check . isNothing
                                     >> giveUp
                                     >> readTVar connDone
