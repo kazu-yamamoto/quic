@@ -357,11 +357,11 @@ data Session = Session
     , peerLimitsReset   :: TVar Int
     -- ^ How many times 'Network.QUIC.Connection.StreamTable.resetTxStreamLimits'
     --   has run, for a stream being added to tell it missed one.
-    , connEnd           :: TVar (Maybe E.SomeException)
+    , sessionEnd        :: TVar (Maybe E.SomeException)
     -- ^ Why the connection ended, however it did: what a wait on the
     --   connection throws.  The first reason recorded stays.
-    , connEndCause      :: TVar (Maybe E.SomeException)
-    -- ^ What 'connEnd' was made of, as thrown.
+    , sessionEndCause   :: TVar (Maybe E.SomeException)
+    -- ^ What 'sessionEnd' was made of, as thrown.
     }
 
 newSession :: Role -> Limits -> DatagramQ -> Transport -> StreamHooks -> IO Session
@@ -380,8 +380,8 @@ newSession sessionRole sessionMyLimits recvDatagramQ sessionTransport sessionHoo
     flowTx            <- newTVarIO (newTxFlow 0) -- limit is set in Handshake
     flowRx            <- newIORef (newRxFlow $ limMaxData sessionMyLimits)
     peerLimitsReset   <- newTVarIO 0
-    connEnd           <- newTVarIO Nothing
-    connEndCause      <- newTVarIO Nothing
+    sessionEnd        <- newTVarIO Nothing
+    sessionEndCause   <- newTVarIO Nothing
     return Session{..}
   where
     peer
@@ -790,10 +790,10 @@ isPeerClosed conn = isJust <$> readTVarIO (sharedCloseReceived $ shared conn)
 setConnectionEnd :: HasSession c => c -> E.SomeException -> IO ()
 setConnectionEnd conn se = atomically $ do
     let sess = toSession conn
-    old <- readTVar $ connEnd sess
+    old <- readTVar $ sessionEnd sess
     when (isNothing old) $ do
-        writeTVar (connEnd sess) $ Just reason
-        writeTVar (connEndCause sess) $ Just cause
+        writeTVar (sessionEnd sess) $ Just reason
+        writeTVar (sessionEndCause sess) $ Just cause
   where
     -- The connection taken down from outside: recorded too, or whatever
     -- waits on it was never woken, and told as a failure.  Rethrown by
@@ -808,7 +808,7 @@ setConnectionEnd conn se = atomically $ do
 -- | What the connection's end was made of, as thrown, if it has ended; an
 --   asynchronous exception wrapped in 'BadThingHappen'.
 connectionEndCause :: HasSession c => c -> IO (Maybe E.SomeException)
-connectionEndCause conn = readTVarIO $ connEndCause $ toSession conn
+connectionEndCause conn = readTVarIO $ sessionEndCause $ toSession conn
 
 -- | What a wait on the connection is told: what the application knows.
 endReason :: E.SomeException -> E.SomeException
@@ -842,7 +842,7 @@ endedNormally :: E.SomeException
 endedNormally = E.toException $ ConnectionIsClosed "connection is closed"
 
 isConnectionEnded :: HasSession c => c -> IO Bool
-isConnectionEnded conn = isJust <$> readTVarIO (connEnd $ toSession conn)
+isConnectionEnded conn = isJust <$> readTVarIO (sessionEnd $ toSession conn)
 
 -- | Waiting until the connection has finished, however it did, and then
 --   throwing why: what 'Network.QUIC.acceptStream', 'Network.QUIC.recvStream'
@@ -851,7 +851,7 @@ isConnectionEnded conn = isJust <$> readTVarIO (connEnd $ toSession conn)
 --
 --   @since 0.3.25
 waitFinishedSTM :: HasSession c => c -> STM a
-waitFinishedSTM conn = readTVar (connEnd $ toSession conn) >>= maybe retry throwSTM
+waitFinishedSTM conn = readTVar (sessionEnd $ toSession conn) >>= maybe retry throwSTM
 
 -- | Returning once the server this connection belongs to is told to stop
 --   ('scInstallShutdownHandler' or 'Network.QUIC.Server.stop'), to finish what it is doing.
@@ -864,7 +864,7 @@ waitServerStoppingSTM conn = join $ readTVar $ connServerStopping conn
 
 -- | Waiting for the connection to end, without throwing.
 connectionEndedSTM :: HasSession c => c -> STM ()
-connectionEndedSTM conn = readTVar (connEnd $ toSession conn) >>= check . isJust
+connectionEndedSTM conn = readTVar (sessionEnd $ toSession conn) >>= check . isJust
 
 -- | Telling the idle timer that an ack-eliciting packet was sent.
 ackElicitingSent :: Connection -> IO ()
