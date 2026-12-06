@@ -197,7 +197,7 @@ retirePeerCID Connection{..} n =
 
 checkPeerCIDCapacity :: Connection -> IO Bool
 checkPeerCIDCapacity Connection{..} = do
-    lim <- activeConnectionIdLimit <$> readIORef (peerParameters connSession)
+    lim <- activeConnectionIdLimit <$> readIORef peerParameters
     cap <- IntMap.size . cidInfos <$> readIORef myCIDDB
     return (fromIntegral cap < lim)
 

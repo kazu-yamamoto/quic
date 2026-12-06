@@ -213,15 +213,19 @@ getMyParameters Connection{..} = myParameters
 
 ----------------------------------------------------------------
 
-getPeerParameters :: HasSession c => c -> IO Parameters
-getPeerParameters c = readIORef $ peerParameters $ toSession c
+getPeerParameters :: Connection -> IO Parameters
+getPeerParameters Connection{..} = readIORef peerParameters
 
-setPeerParameters :: HasSession c => c -> Parameters -> IO ()
-setPeerParameters c params = writeIORef (peerParameters $ toSession c) params
+-- | Kept in step with what the stream layer goes by.
+setPeerParameters :: Connection -> Parameters -> IO ()
+setPeerParameters Connection{..} params = do
+    writeIORef peerParameters params
+    writeIORef (peerLimits connSession) $ parametersLimits params
 
-modifytPeerParameters :: HasSession c => c -> ResumptionInfo -> IO ()
-modifytPeerParameters c ri =
-    atomicModifyIORef'' (peerParameters $ toSession c) $ resumptionToParameters ri
+modifytPeerParameters :: Connection -> ResumptionInfo -> IO ()
+modifytPeerParameters conn@Connection{..} ri = do
+    params <- resumptionToParameters ri <$> readIORef peerParameters
+    setPeerParameters conn params
 
 resumptionToParameters :: ResumptionInfo -> Parameters -> Parameters
 resumptionToParameters ResumptionInfo{..} params =
