@@ -728,7 +728,7 @@ processFrame conn lvl (Datagram hasLen dat) = do
         closeConnection conn ProtocolViolation "DATAGRAM not supported"
     when (fromIntegral (1 + lenSize + BS.length dat) > limitBytes) $
         closeConnection conn ProtocolViolation "DATAGRAM size violation"
-    writeDatagramQ (connRecvDatagramQ conn) dat
+    writeDatagramQ (recvDatagramQ $ toSession conn) dat
 processFrame conn _ _ = closeConnection conn ProtocolViolation "Frame is not allowed"
 
 -- | How far the CRYPTO stream of Initial or Handshake has been handed over

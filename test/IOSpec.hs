@@ -1135,7 +1135,7 @@ testDepartedForgotten cc sc waitS = do
             strm <- acceptStream conn
             _ <- recvStream strm 1
             closeStream strm
-        let departed = length <$> readTVarIO (departedStreams conn)
+        let departed = length <$> readTVarIO (departedStreams $ toSession conn)
             settle :: Int -> IO Int
             settle 0 = departed
             settle k = do
@@ -1170,7 +1170,7 @@ testDepartedBounded cc sc0 waitS = do
         strm <- acceptStream conn
         _ <- recvStream strm 1
         closeStream strm
-        d <- length <$> readTVarIO (departedStreams conn)
+        d <- length <$> readTVarIO (departedStreams $ toSession conn)
         atomicModifyIORef' most $ \m -> (max m d, ())
 
 -- | The server closes each stream as soon as it has read a byte, while the
@@ -1205,7 +1205,7 @@ testFinCrossesClose cc sc0 waitS = do
             strm <- acceptStream conn
             _ <- recvStream strm 1
             closeStream strm
-        let departed = length <$> readTVarIO (departedStreams conn)
+        let departed = length <$> readTVarIO (departedStreams $ toSession conn)
             settle :: Int -> IO Int
             settle 0 = departed
             settle k = do
