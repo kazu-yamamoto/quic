@@ -25,7 +25,7 @@ import Data.Sequence (Seq)
 import Network.Control
 
 import {-# SOURCE #-} Network.QUIC.Connection.Types (
-    Connection,
+    Session,
     waitFinishedSTM,
  )
 import Network.QUIC.Imports
@@ -37,7 +37,8 @@ import Network.QUIC.Types
 data Stream = Stream
     { streamId :: StreamId
     -- ^ Getting stream identifier.
-    , streamConnection :: Connection
+    , streamSession :: Session
+    -- ^ The stream layer the stream belongs to
     , -- "counter" is equivalent to "offset".
       -- It is duplicated but used for API level flow control.
       streamFlowTx :: TVar TxFlow -- counter, maxDax
@@ -88,8 +89,8 @@ instance Show Stream where
     show s = show $ streamId s
 
 {- FOURMOLU_DISABLE -}
-newStream :: Connection -> Int64 -> Int64 -> StreamId -> IO Stream
-newStream streamConnection streamId txLim rxLim = do
+newStream :: Session -> Int64 -> Int64 -> StreamId -> IO Stream
+newStream streamSession streamId txLim rxLim = do
     streamFlowTx    <- newTVarIO $ newTxFlow txLim
     streamFlowRx    <- newIORef  $ newRxFlow rxLim
     streamStateTx   <- newIORef emptyStreamState
@@ -112,7 +113,7 @@ waitFinTx = atomically . waitFinTxSTM
 
 waitFinTxSTM :: Stream -> STM ()
 waitFinTxSTM s =
-    takeTMVar (streamSyncFinTx s) `orElse` waitFinishedSTM (streamConnection s)
+    takeTMVar (streamSyncFinTx s) `orElse` waitFinishedSTM (streamSession s)
 
 ----------------------------------------------------------------
 

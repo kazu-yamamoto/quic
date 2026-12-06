@@ -402,7 +402,7 @@ sendFrames conn lvl frames = putOutput conn $ OutControl lvl frames
 
 -- | Closing a connection with/without a transport error.
 --   Internal threads should use this.
-closeConnection :: Connection -> TransportError -> ReasonPhrase -> IO ()
+closeConnection :: HasSession c => c -> TransportError -> ReasonPhrase -> IO ()
 closeConnection _conn err desc = E.throwIO quicexc
   where
     quicexc = TransportErrorIsSent err desc

@@ -25,13 +25,12 @@ import qualified Network.QUIC.Types.Int64Set as IntSet
 import Network.QUIC.Connection.Misc
 import Network.QUIC.Connection.Queue
 import Network.QUIC.Connection.Types
-import Network.QUIC.Connector
 import Network.QUIC.Imports
 import Network.QUIC.Parameters
 import Network.QUIC.Stream
 import Network.QUIC.Types
 
-createStream :: Connection -> StreamId -> IO Stream
+createStream :: HasSession c => c -> StreamId -> IO Stream
 createStream conn sid = do
     strm <- addStream conn sid
     putInput conn $ InpStream strm
@@ -43,7 +42,7 @@ createStream conn sid = do
 --
 -- The skipped ids never outnumber the streams we allow the peer, as a frame
 -- for a stream past that limit is refused before it gets here.
-claimPeerStream :: Connection -> StreamId -> IO Bool
+claimPeerStream :: HasSession c => c -> StreamId -> IO Bool
 claimPeerStream conn sid = atomicModifyIORef' ref claim
   where
     ref
@@ -57,28 +56,28 @@ claimPeerStream conn sid = atomicModifyIORef' ref claim
             (os{openedSkipped = IntSet.delete sid openedSkipped}, True)
         | otherwise = (os, False)
 
-findStream :: Connection -> StreamId -> IO (Maybe Stream)
+findStream :: HasSession c => c -> StreamId -> IO (Maybe Stream)
 findStream (toSession -> Session{..}) sid = lookupStream sid <$> readTVarIO streamTable
 
-addStream :: Connection -> StreamId -> IO Stream
+addStream :: HasSession c => c -> StreamId -> IO Stream
 addStream conn@(toSession -> Session{..}) sid = do
     -- Read before the parameters: if a reset runs after the read, the
     -- stream is made again from the parameters it set.
     resets <- readTVarIO peerLimitsReset
     strm <-
-        if isClient conn
+        if sessionIsClient conn
             then do
                 serverParams <- getPeerParameters conn
                 let txLim = serverInitial sid serverParams
                 let clientParams = sessionMyParameters
                     rxLim = clientInitial sid clientParams
-                newStream conn sid txLim rxLim
+                newStream (toSession conn) sid txLim rxLim
             else do
                 clientParams <- getPeerParameters conn
                 let txLim = clientInitial sid clientParams
                     serverParams = sessionMyParameters
                     rxLim = serverInitial sid serverParams
-                newStream conn sid txLim rxLim
+                newStream (toSession conn) sid txLim rxLim
     added <- atomically $ do
         resets' <- readTVar peerLimitsReset
         when (resets' == resets) $ modifyTVar' streamTable $ insertStream sid strm
@@ -87,7 +86,7 @@ addStream conn@(toSession -> Session{..}) sid = do
 
 -- | 0-RTT rejected (RFC 9001 Sec 4.6.2): the streams the client opened
 --   under the remembered limits are held to what the server gives now.
-resetTxStreamLimits :: Connection -> Parameters -> IO ()
+resetTxStreamLimits :: HasSession c => c -> Parameters -> IO ()
 resetTxStreamLimits (toSession -> Session{..}) serverParams = do
     -- With the parameters already set.
     strms <- atomically $ do
@@ -99,7 +98,7 @@ resetTxStreamLimits (toSession -> Session{..}) serverParams = do
             resetTxMaxStreamData strm $
                 serverInitial sid serverParams
 
-delStream :: Connection -> Stream -> IO ()
+delStream :: HasSession c => c -> Stream -> IO ()
 delStream (toSession -> Session{..}) strm =
     atomically $ modifyTVar' streamTable $ deleteStream $ streamId strm
 
@@ -121,7 +120,7 @@ delStream (toSession -> Session{..}) strm =
 -- here, or after, and counted in what is kept.  Done in steps, a frame
 -- arriving in between was counted in neither, and a FIN lost that way left
 -- the stream kept for good.
-departStream :: Connection -> Stream -> IO (Int64, Bool)
+departStream :: HasSession c => c -> Stream -> IO (Int64, Bool)
 departStream conn strm = do
     -- The application's own, which only it moves.
     consumed <- getRxConsumed strm
@@ -139,7 +138,7 @@ departStream conn strm = do
   where
     sid = streamId strm
     sendOnly
-        | isClient conn = isClientInitiatedUnidirectional sid
+        | sessionIsClient conn = isClientInitiatedUnidirectional sid
         | otherwise = isServerInitiatedUnidirectional sid
 
 -- | Where a STREAM or RESET_STREAM frame lands, with what it counts there.
@@ -162,7 +161,8 @@ data Arrival
 -- A copy of what was seen moves nothing.  @unread@ says nobody will read
 -- what moves on a live stream either, the tail a RESET_STREAM gives up: it
 -- is counted as credited here, or 'departStream' could credit it again.
-noteRxArrival :: Connection -> StreamId -> Int64 -> Bool -> Bool -> IO Arrival
+noteRxArrival
+    :: HasSession c => c -> StreamId -> Int64 -> Bool -> Bool -> IO Arrival
 noteRxArrival (toSession -> Session{..}) sid end fin unread = atomically $ do
     found <- lookupStream sid <$> readTVar streamTable
     case found of
@@ -194,9 +194,9 @@ noteRxArrival (toSession -> Session{..}) sid end fin unread = atomically $ do
             , Right (max 0 (end - depHighest), False)
             )
 
-initialRxMaxStreamData :: Connection -> StreamId -> Int64
+initialRxMaxStreamData :: HasSession c => c -> StreamId -> Int64
 initialRxMaxStreamData conn sid
-    | isClient conn = clientInitial sid params
+    | sessionIsClient conn = clientInitial sid params
     | otherwise = serverInitial sid params
   where
     params = sessionMyParameters (toSession conn)
@@ -217,18 +217,18 @@ serverInitial sid params
 
 ----------------------------------------------------------------
 
-setupCryptoStreams :: Connection -> IO ()
+setupCryptoStreams :: HasSession c => c -> IO ()
 setupCryptoStreams conn@(toSession -> Session{..}) = do
     stbl0 <- readTVarIO streamTable
-    stbl <- insertCryptoStreams conn stbl0
+    stbl <- insertCryptoStreams (toSession conn) stbl0
     atomically $ writeTVar streamTable stbl
 
-clearCryptoStream :: Connection -> EncryptionLevel -> IO ()
+clearCryptoStream :: HasSession c => c -> EncryptionLevel -> IO ()
 clearCryptoStream (toSession -> Session{..}) lvl =
     atomically $ modifyTVar' streamTable $ deleteCryptoStream lvl
 
 ----------------------------------------------------------------
 
-getCryptoStream :: Connection -> EncryptionLevel -> IO (Maybe Stream)
+getCryptoStream :: HasSession c => c -> EncryptionLevel -> IO (Maybe Stream)
 getCryptoStream (toSession -> Session{..}) lvl =
     lookupCryptoStream lvl <$> readTVarIO streamTable

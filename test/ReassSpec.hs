@@ -92,7 +92,7 @@ putFrag strm s e fin =
 scratchStream :: ServerConfig -> IO Stream
 scratchStream serverConf = do
     (conn, _) <- makeConnections serverConf Version1
-    newStream conn 0 1000000 1000000
+    newStream (toSession conn) 0 1000000 1000000
 
 isReassembled :: FlowCntl -> Bool
 isReassembled (Reassembled _) = True

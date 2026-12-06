@@ -11,3 +11,4 @@ instance HasSession Connection
 
 waitFinishedSTM :: HasSession c => c -> STM a
 connectionEndedSTM :: HasSession c => c -> STM ()
+instance HasSession Session

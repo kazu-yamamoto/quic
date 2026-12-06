@@ -307,12 +307,19 @@ data Transport = Transport
     -- ^ Whether the transport has closed, sending nothing more.
     }
 
+-- | Hooks of the stream layer, for testing.
+data StreamHooks = StreamHooks
+    { shResetReceived :: Stream -> ApplicationProtocolError -> IO ()
+    , shResetReceived2 :: Maybe Stream -> ApplicationProtocolError -> Int64 -> IO ()
+    }
+
 {- FOURMOLU_DISABLE -}
 -- | The stream layer of a connection, which QUIC and QMux share: the
 --   streams, their flow control and the queues to and from them.
 data Session = Session
     { sessionRole       :: Role
     , sessionTransport  :: Transport
+    , sessionHooks      :: StreamHooks
     , sessionMyParameters :: Parameters
     , peerParameters    :: IORef Parameters
     , inputQ            :: InputQ
@@ -341,8 +348,8 @@ data Session = Session
     -- ^ What 'connEnd' was made of, as thrown.
     }
 
-newSession :: Role -> Parameters -> DatagramQ -> Transport -> IO Session
-newSession sessionRole myParameters recvDatagramQ sessionTransport = do
+newSession :: Role -> Parameters -> DatagramQ -> Transport -> StreamHooks -> IO Session
+newSession sessionRole myParameters recvDatagramQ sessionTransport sessionHooks = do
     let sessionMyParameters = myParameters
     peerParameters    <- newIORef baseParameters
     inputQ            <- newTQueueIO
@@ -552,7 +559,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     -- Peer
     peerCIDDB         <- newTVarIO (newCIDDB peerCID)
     -- Queues
-    connSession       <- newSession rl myParameters connRecvDatagramQ (mkTransport conn)
+    connSession       <- newSession rl myParameters connRecvDatagramQ (mkTransport conn) streamHooks
     cryptoQ           <- newTQueueIO
     outputQ           <- newTQueueIO
     pathResponseRate  <- newRate
@@ -613,6 +620,11 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
         | isclient = defaultClientRoleInfo
         | otherwise = defaultServerRoleInfo
     myCID = fromJust $ initSrcCID myAuthCIDs
+    streamHooks =
+        StreamHooks
+            { shResetReceived = onResetStreamReceived connHooks
+            , shResetReceived2 = onResetStreamReceived2 connHooks
+            }
     peerCID = fromJust $ initSrcCID peerAuthCIDs
     bufsiz = maximumUdpPayloadSize
 {- FOURMOLU_ENABLE -}
@@ -864,7 +876,7 @@ instance WatchdogFor Idle where
                 | otherwise -> W.setTimeout (fromIntegral us)
 
 -- | Throwing why the connection ended, if it has.
-checkConnectionEndSTM :: Connection -> STM ()
+checkConnectionEndSTM :: HasSession c => c -> STM ()
 checkConnectionEndSTM conn = waitFinishedSTM conn `orElse` return ()
 
 -- | Sending frames of the stream layer through its transport.

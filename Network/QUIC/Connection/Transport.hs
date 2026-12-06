@@ -45,6 +45,7 @@ sendStreamControl conn frames = do
   where
     isLimit MaxData{} = True
     isLimit MaxStreamData{} = True
+    isLimit MaxStreams{} = True
     isLimit _ = False
 
 sendDatagramFrame :: Connection -> ByteString -> IO ()

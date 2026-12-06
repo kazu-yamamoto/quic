@@ -9,9 +9,7 @@ module Network.QUIC.Receiver.Stream (
 
 import qualified Data.ByteString as BS
 
-import Network.QUIC.Config
 import Network.QUIC.Connection
-import Network.QUIC.Connector
 import Network.QUIC.Imports
 import Network.QUIC.Stream
 import Network.QUIC.Types as QUIC
@@ -29,7 +27,7 @@ streamFrameName StreamDataBlocked{} = Just "STREAM_DATA_BLOCKED"
 streamFrameName StreamsBlocked{} = Just "STREAMS_BLOCKED"
 streamFrameName _ = Nothing
 
-processStreamFrame :: Connection -> Frame -> IO ()
+processStreamFrame :: HasSession c => c -> Frame -> IO ()
 processStreamFrame conn (ResetStream sid aerr finlen) = do
     when (isSendOnly conn sid) $
         closeConnection conn StreamStateError "Received in a send-only stream"
@@ -60,7 +58,7 @@ processStreamFrame conn (ResetStream sid aerr finlen) = do
         -- closed: this says where the stream ends, so what the peer spent on
         -- it is known in full and owed in full.
         ArrivedDeparted r -> do
-            onResetStreamReceived2 (connHooks conn) Nothing aerr finlen
+            shResetReceived2 (sessionHooks $ toSession conn) Nothing aerr finlen
             creditDeparted conn sid r
         ArrivedNowhere -> do
             guardStream conn sid Nothing
@@ -68,7 +66,7 @@ processStreamFrame conn (ResetStream sid aerr finlen) = do
             -- since, so a late copy does not open one anew.
             mstrm <- openStream conn sid
             case mstrm of
-                Nothing -> onResetStreamReceived2 (connHooks conn) Nothing aerr finlen
+                Nothing -> shResetReceived2 (sessionHooks $ toSession conn) Nothing aerr finlen
                 Just strm -> do
                     r <- noteRxFinalSize strm finlen
                     case r of
@@ -77,7 +75,7 @@ processStreamFrame conn (ResetStream sid aerr finlen) = do
                     reset Nothing strm r
   where
     reset found strm r = do
-        onResetStreamReceived2 (connHooks conn) (Just strm) aerr finlen
+        shResetReceived2 (sessionHooks $ toSession conn) (Just strm) aerr finlen
         -- FLOW CONTROL: MAX_STREAM_DATA: recv: rejecting if over my limit.
         -- The final size is what the peer spent on the stream, and it was
         -- taken however far past the stream's limit it was.
@@ -90,7 +88,7 @@ processStreamFrame conn (ResetStream sid aerr finlen) = do
         -- business serving a stream the frame that opened it is about to
         -- close the connection over.  As for a STREAM frame (#131).
         deliverStream conn found strm
-        onResetStreamReceived (connHooks conn) strm aerr
+        shResetReceived (sessionHooks $ toSession conn) strm aerr
         -- Before the pseudo FIN below, so that whoever reads it can
         -- tell it was not a real one.
         setResetReceived strm aerr
@@ -180,24 +178,24 @@ processStreamFrame conn _ =
 
 ----------------------------------------------------------------
 
-isSendOnly :: Connection -> StreamId -> Bool
+isSendOnly :: HasSession c => c -> StreamId -> Bool
 isSendOnly conn sid
-    | isClient conn = isClientInitiatedUnidirectional sid
+    | sessionIsClient conn = isClientInitiatedUnidirectional sid
     | otherwise = isServerInitiatedUnidirectional sid
 
-isReceiveOnly :: Connection -> StreamId -> Bool
+isReceiveOnly :: HasSession c => c -> StreamId -> Bool
 isReceiveOnly conn sid
-    | isClient conn = isServerInitiatedUnidirectional sid
+    | sessionIsClient conn = isServerInitiatedUnidirectional sid
     | otherwise = isClientInitiatedUnidirectional sid
 
-isInitiated :: Connection -> StreamId -> Bool
+isInitiated :: HasSession c => c -> StreamId -> Bool
 isInitiated conn sid
-    | isClient conn = isClientInitiated sid
+    | sessionIsClient conn = isClientInitiated sid
     | otherwise = isServerInitiated sid
 
 -- | Closing the connection over a final size that does not hold together
 --   (RFC 9000 Sec 4.5).
-closeOverFinalSize :: Connection -> FinalSizeProblem -> IO ()
+closeOverFinalSize :: HasSession c => c -> FinalSizeProblem -> IO ()
 closeOverFinalSize conn problem =
     closeConnection conn FinalSizeError $ reason problem
   where
@@ -205,7 +203,7 @@ closeOverFinalSize conn problem =
     reason FinalSizeTooSmall = "a final size below what the stream has reached"
     reason DataPastFinalSize = "stream data beyond the final size"
 
-guardStream :: Connection -> StreamId -> Maybe Stream -> IO ()
+guardStream :: HasSession c => c -> StreamId -> Maybe Stream -> IO ()
 guardStream conn sid Nothing =
     streamNotCreatedYet
         conn
@@ -215,7 +213,7 @@ guardStream conn sid Nothing =
         )
 guardStream _ _ _ = return ()
 
-streamNotCreatedYet :: Connection -> StreamId -> ReasonPhrase -> IO ()
+streamNotCreatedYet :: HasSession c => c -> StreamId -> ReasonPhrase -> IO ()
 streamNotCreatedYet conn sid emsg
     | isInitiated conn sid = do
         curSid <- getMyStreamId conn sid
@@ -234,7 +232,7 @@ streamNotCreatedYet _ _ _ = return ()
 -- server did: it sent a response on a stream the peer had never opened, and
 -- the peer called that a STREAM_STATE_ERROR, as RFC 9000 Sec 19.8 says to,
 -- before our own FLOW_CONTROL_ERROR had reached it.
-openStream :: Connection -> StreamId -> IO (Maybe Stream)
+openStream :: HasSession c => c -> StreamId -> IO (Maybe Stream)
 openStream conn sid
     | isInitiated conn sid = return Nothing
     | otherwise = do
@@ -242,7 +240,7 @@ openStream conn sid
         if new then Just <$> addStream conn sid else return Nothing
 
 -- | Handing a stream the peer opened to the application, if it is new to us.
-deliverStream :: Connection -> Maybe Stream -> Stream -> IO ()
+deliverStream :: HasSession c => c -> Maybe Stream -> Stream -> IO ()
 deliverStream conn found strm =
     when (isNothing found) $ putInput conn $ InpStream strm
 
@@ -254,7 +252,7 @@ deliverStream conn found strm =
 -- They were the octets reassembled instead, so a stream's gaps -- what the
 -- peer sent and we never saw -- were counted by nobody, and a peer could go
 -- past its limit by them unnoticed.
-countedRx :: Connection -> Either FinalSizeProblem Int64 -> IO Int64
+countedRx :: HasSession c => c -> Either FinalSizeProblem Int64 -> IO Int64
 countedRx conn r = case r of
     Left problem -> do
         closeOverFinalSize conn problem
@@ -269,7 +267,7 @@ countedRx conn r = case r of
 
 -- | Counting octets nobody will read as consumed, and announcing a new
 --   MAX_DATA if that is due.
-giveBack :: Connection -> Int64 -> IO ()
+giveBack :: HasSession c => c -> Int64 -> IO ()
 giveBack conn n = when (n > 0) $ do
     mx <- updateFlowRx conn n
     case mx of
@@ -280,7 +278,8 @@ giveBack conn n = when (n > 0) $ do
 --   and, since nobody will read it, as consumed, and the stream given back
 --   to the peer's limit once it has ended.
 creditDeparted
-    :: Connection
+    :: HasSession c
+    => c
     -> StreamId
     -> Either (TransportError, ReasonPhrase) (Int64, Bool)
     -> IO ()
@@ -298,7 +297,7 @@ creditDeparted conn sid r =
 
 -- | A STREAM frame whose stream id has been looked over.
 receiveStreamFrame
-    :: Connection -> StreamId -> Offset -> ByteString -> Bool -> IO ()
+    :: HasSession c => c -> StreamId -> Offset -> ByteString -> Bool -> IO ()
 receiveStreamFrame conn sid off dat fin = do
     -- FLOW CONTROL: MAX_DATA: recv: counted by how far it takes the stream,
     -- before the reassembly drops what it has seen already.

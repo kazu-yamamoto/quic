@@ -19,7 +19,7 @@ putRecvStreamQ Stream{..} = atomically . writeTQueue (recvStreamQ streamRecvQ)
 takeRecvStreamQ :: Stream -> IO ByteString
 takeRecvStreamQ Stream{..} =
     atomically $
-        readTQueue (recvStreamQ streamRecvQ) `orElse` waitFinishedSTM streamConnection
+        readTQueue (recvStreamQ streamRecvQ) `orElse` waitFinishedSTM streamSession
 
 -- | Waiting until 'Network.QUIC.recvStream' would not block: something
 --   is pending from a read before, the end of the stream has been read,
@@ -33,7 +33,7 @@ waitReadableSTM Stream{..} = do
     pending <- readTVar $ pendingData streamRecvQ
     unless (eos || isJust pending) $
         void (peekTQueue $ recvStreamQ streamRecvQ)
-            `orElse` connectionEndedSTM streamConnection
+            `orElse` connectionEndedSTM streamSession
 
 tryTakeRecvStreamQ :: Stream -> IO (Maybe ByteString)
 tryTakeRecvStreamQ Stream{..} = atomically $ tryReadTQueue $ recvStreamQ streamRecvQ
