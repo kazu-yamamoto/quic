@@ -5,8 +5,11 @@ import Data.IORef (IORef)
 import Network.Control (RxFlow)
 
 data Connection
+data Session
 
-waitFinishedSTM :: Connection -> STM a
-connectionEndedSTM :: Connection -> STM ()
-connReassCost :: Connection -> IORef Int
-flowRx :: Connection -> IORef RxFlow
+class HasSession c
+
+instance HasSession Connection
+
+waitFinishedSTM :: HasSession c => c -> STM a
+connectionEndedSTM :: HasSession c => c -> STM ()

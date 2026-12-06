@@ -436,13 +436,14 @@ recvDatagram = atomically . recvDatagramSTM
 -- | Receive all available DATAGRAM frames.
 --   This function is non-blocking.
 recvDatagramMany :: Connection -> IO [ByteString]
-recvDatagramMany = atomically . flushDatagramQSTM . connRecvDatagramQ
+recvDatagramMany = atomically . flushDatagramQSTM . recvDatagramQ . toSession
 
 -- | Receiving a DATAGRAM frame in STM.
 --
 --   @since 0.3.10
 recvDatagramSTM :: Connection -> STM ByteString
-recvDatagramSTM conn = readDatagramQSTM (connRecvDatagramQ conn) `orElse` waitFinishedSTM conn
+recvDatagramSTM conn =
+    readDatagramQSTM (recvDatagramQ $ toSession conn) `orElse` waitFinishedSTM conn
 
 -- | 'recvDatagram' which gives up once the 'STM' action succeeds.
 --
