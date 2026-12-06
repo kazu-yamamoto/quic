@@ -1,7 +1,11 @@
-module Network.QUIC.Connector where
+module Network.QUIC.Connector (
+    module Network.QUIC.Connector,
+    Role (..),
+) where
 
 import Control.Concurrent.STM
 import Data.IORef
+import Network.QMux.Types.Role
 import Network.QUIC.Types
 
 class Connector a where
@@ -36,8 +40,6 @@ newConnState rl =
         <*> newIORef True
 
 ----------------------------------------------------------------
-
-data Role = Client | Server deriving (Eq, Show)
 
 isClient :: Connector a => a -> Bool
 isClient conn = getRole conn == Client

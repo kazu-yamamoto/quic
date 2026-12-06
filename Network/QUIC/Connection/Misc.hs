@@ -404,13 +404,6 @@ setMinIdleTimeout Connection{..} us
 sendFrames :: Connection -> EncryptionLevel -> [Frame] -> IO ()
 sendFrames conn lvl frames = putOutput conn $ OutControl lvl frames
 
--- | Closing a connection with/without a transport error.
---   Internal threads should use this.
-closeConnection :: HasSession c => c -> TransportError -> ReasonPhrase -> IO ()
-closeConnection _conn err desc = E.throwIO quicexc
-  where
-    quicexc = TransportErrorIsSent err desc
-
 -- | Closing a connection with an application protocol error.
 --
 -- This asks and returns; the connection's protocol threads act on it

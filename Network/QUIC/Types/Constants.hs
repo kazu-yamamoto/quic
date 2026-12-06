@@ -71,26 +71,6 @@ cryptoBufferSize = 65536
 
 ----------------------------------------------------------------
 
--- | How many out-of-order fragments one stream will hold.
---
--- Flow control bounds the octets a stream may hold, not the pieces they
--- arrive in, and a piece costs far more than the octet it carries: a
--- ByteString, a heap node, a place in a sequence.  One-octet fragments at
--- scattered offsets therefore buy a peer two orders of magnitude on what its
--- window says it is spending.
---
--- Contiguous octets are held as one fragment, so this counts the gaps.
--- Reordering in practice leaves a handful of them, not a thousand, so this
--- is far above anything real and still a bound.
-maxReassFragments :: Int
-maxReassFragments = 1024
-
--- | Below this, a chunk joined to a held fragment is copied together with
---   its neighbour, so that contiguous one-octet frames cannot buy what
---   scattered ones are refused: every chunk but the last is at least this.
-minReassChunk :: Int
-minReassChunk = 256
-
 ----------------------------------------------------------------
 
 -- | How long a reader waits before receiving again after an error, in
