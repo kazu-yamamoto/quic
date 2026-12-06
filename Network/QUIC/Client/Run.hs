@@ -289,6 +289,7 @@ createClientConnection conf@ClientConfig{..} verInfo = do
                     send
                     recv
                     genSRT
+                    quicTransport
             flip E.onException (setDead conn >> freeResources conn) $ do
                 setSockConnected conn ccSockConnected
                 setupGSO conn ccUseGSO $ \pinfo -> do

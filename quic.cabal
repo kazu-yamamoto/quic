@@ -58,6 +58,7 @@ library
         Network.QUIC.Connection.Stream
         Network.QUIC.Connection.StreamTable
         Network.QUIC.Connection.Timeout
+        Network.QUIC.Connection.Transport
         Network.QUIC.Connection.Types
         Network.QUIC.Connector
         Network.QUIC.Crypto

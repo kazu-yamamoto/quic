@@ -115,7 +115,7 @@ processStreamFrame conn (StopSending sid err) = do
                 -- No more STREAM frames may go out on it.  Without this,
                 -- 'sendStream' went on working after the RESET_STREAM.
                 finalSize <- resetTxStream strm
-                sendFrames conn RTT1Level [ResetStream sid err finalSize]
+                sendControl conn [ResetStream sid err finalSize]
 processStreamFrame conn (StreamF sid off dats fin)
     -- An empty frame without FIN says nothing: the stream is not opened.
     | BS.null dat && not fin = do
@@ -274,9 +274,7 @@ giveBack conn n = when (n > 0) $ do
     mx <- updateFlowRx conn n
     case mx of
         Nothing -> return ()
-        Just newMax -> do
-            sendFrames conn RTT1Level [MaxData newMax]
-            fire conn (Microseconds 50000) $ sendFrames conn RTT1Level [MaxData newMax]
+        Just newMax -> sendControl conn [MaxData newMax]
 
 -- | A frame for a stream the application has closed: counted as received
 --   and, since nobody will read it, as consumed, and the stream given back
