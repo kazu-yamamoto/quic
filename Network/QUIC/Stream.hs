@@ -2,7 +2,7 @@ module Network.QUIC.Stream (
     -- * Types
     Stream,
     streamId,
-    streamConnection,
+    streamSession,
     streamResetTx,
     newStream,
     TxStreamData (..),

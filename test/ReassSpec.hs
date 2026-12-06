@@ -131,16 +131,7 @@ putFrag strm s e fin =
 scratchStream :: ServerConfig -> IO Stream
 scratchStream serverConf = do
     (conn, _) <- makeConnections serverConf Version1
-    newStream conn 0 scratchWindow scratchWindow
-
-scratchWindow :: Int64
-scratchWindow = 1000000
-
--- | How many scattered one-octet fragments a scratch stream may hold.
-scatteredMax :: Int64
-scatteredMax =
-    fromIntegral $
-        reassWindowFactor * fromIntegral scratchWindow `div` (reassFragmentCost + 1)
+    newStream (toSession conn) 0 1000000 1000000
 
 isReassembled :: FlowCntl -> Bool
 isReassembled (Reassembled _) = True
