@@ -71,27 +71,6 @@ cryptoBufferSize = 65536
 
 ----------------------------------------------------------------
 
--- | What a held fragment is charged on top of its octets.
---
--- Flow control bounds the octets a stream may hold, not the pieces they
--- arrive in, and a piece costs far more than the octet it carries: a
--- ByteString, a heap node, a place in a sequence.  Contiguous octets are
--- held as one fragment, so this is charged per gap.
-reassFragmentCost :: Int
-reassFragmentCost = 256
-
--- | A stream, and all the streams of a connection, may hold out of order
---   this many times their receive window, octets and fragments charged.
---   A peer filling its window in full-sized frames stays well below it.
-reassWindowFactor :: Int
-reassWindowFactor = 2
-
--- | Below this, a chunk joined to a held fragment is copied together with
---   its neighbour, so that contiguous one-octet frames cannot buy what
---   scattered ones are refused: every chunk but the last is at least this.
-minReassChunk :: Int
-minReassChunk = 256
-
 ----------------------------------------------------------------
 
 -- | How long a reader waits before receiving again after an error, in

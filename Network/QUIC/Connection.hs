@@ -13,8 +13,14 @@ module Network.QUIC.Connection (
     module Network.QUIC.Connection.Timeout,
     module Network.QUIC.Connection.Transport,
     module Network.QUIC.Connection.Types,
+    module Network.QMux.Session.Flow,
+    module Network.QMux.Session.Queue,
+    module Network.QMux.Session.Types,
 ) where
 
+import Network.QMux.Session.Flow
+import Network.QMux.Session.Queue
+import Network.QMux.Session.Types
 import Network.QUIC.Connection.Crypto
 import Network.QUIC.Connection.CryptoStream
 import Network.QUIC.Connection.Migration
