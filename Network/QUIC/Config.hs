@@ -61,12 +61,17 @@ defaultHooks =
         , onConnectionEstablished = \_ -> return ()
         }
 
+-- | The ciphers of QUIC in the order tls prefers on this CPU: AES-GCM
+--   first where AES and GHASH are accelerated, ChaCha20-Poly1305 first
+--   otherwise.
 defaultCiphers :: [Cipher]
-defaultCiphers =
-  [ cipher13_CHACHA20_POLY1305_SHA256
-  , cipher13_AES_256_GCM_SHA384
-  , cipher13_AES_128_GCM_SHA256
-  ]
+defaultCiphers = filter (`elem` quicCiphers) ciphersuite_default
+  where
+    quicCiphers =
+        [ cipher13_AES_128_GCM_SHA256
+        , cipher13_AES_256_GCM_SHA384
+        , cipher13_CHACHA20_POLY1305_SHA256
+        ]
 
 ----------------------------------------------------------------
 
