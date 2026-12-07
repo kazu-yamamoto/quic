@@ -1,13 +1,7 @@
-packages: . ../qmux/qmux
--- time-manager 0.5.3 is not released yet.
+packages: .
+-- qmux is not released yet.
 source-repository-package
   type: git
-  location: https://github.com/kazu-yamamoto/wai.git
-  tag: 8e4aeec0c331390a4cac32e9932a691c27467133
-  subdir: time-manager
--- tls 2.7 is not released yet.
-source-repository-package
-  type: git
-  location: https://github.com/haskell-tls/hs-tls.git
-  tag: 7034f6680e4c7e81dc47dbb79cc277c7d46f6913
-  subdir: tls tls-session-manager
+  location: https://github.com/kazu-yamamoto/qmux.git
+  tag: a2c82eb24c84efabf3ef7bb83fdc12b2cfdf1295
+  subdir: qmux
