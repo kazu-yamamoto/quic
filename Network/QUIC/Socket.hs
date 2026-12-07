@@ -9,6 +9,7 @@ module Network.QUIC.Socket (
     connectOrBind,
     udpGSO,
     gsoRefused,
+    GROBuffer,
     enableGRO,
     recvDatagramsWith,
 ) where
@@ -20,7 +21,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString.Internal (fromForeignPtr, toForeignPtr0)
 import Data.Int (Int32)
 import Data.Word (Word8)
-import Foreign.ForeignPtr (mallocForeignPtrBytes, withForeignPtr)
+import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
 import Foreign.Ptr (Ptr, castPtr)
 import Foreign.C.Error (Errno (..), eINVAL, eIO, eNOPROTOOPT, eOPNOTSUPP)
 import Foreign.Storable (peek)
@@ -28,6 +29,7 @@ import GHC.IO.Exception (IOException (..))
 import qualified Network.Socket.ByteString as NSB
 #if defined(linux_HOST_OS)
 import Control.Monad (void)
+import Foreign.ForeignPtr (mallocForeignPtrBytes)
 import Data.ByteString.Internal (unsafeCreate)
 import Data.Word (Word16)
 import Foreign.Storable (poke)
@@ -136,33 +138,42 @@ gsoRefused e = case ioe_errno e of
     Nothing -> False
     Just n -> Errno n `elem` [eINVAL, eIO, eNOPROTOOPT, eOPNOTSUPP]
 
+-- | Where one reader receives what GRO puts together.  Used again for
+--   each receive, so only one thread may receive into it.
+newtype GROBuffer = GROBuffer (ForeignPtr Word8)
+
 -- | Asking the kernel to hand over the datagrams of one sender that arrive
 --   back to back at once (UDP GRO, Linux 5.0), for 'recvDatagramsWith' to
---   take apart.  Whether it will.
-enableGRO :: Socket -> IO Bool
+--   take apart.  A buffer for that if it will.
+enableGRO :: Socket -> IO (Maybe GROBuffer)
 #if defined(linux_HOST_OS)
-enableGRO s =
+enableGRO s = do
     -- SOL_UDP and UDP_GRO
-    (True <$ setSocketOption s (SockOpt 17 104) 1)
-        `E.catch` \(_ :: E.IOException) -> return False
+    ok <-
+        (True <$ setSocketOption s (SockOpt 17 104) 1)
+            `E.catch` \(_ :: E.IOException) -> return False
+    if ok
+        then Just . GROBuffer <$> mallocForeignPtrBytes groBufferSize
+        else return Nothing
 #else
-enableGRO _ = return False
+enableGRO _ = return Nothing
 #endif
 
 -- | Receiving the datagrams which arrived together, with their sender:
 --   one, or several where GRO is on ('enableGRO'), all of the same size
 --   but the last.  The receive gives up once the 'STM' action succeeds.
 recvDatagramsWith
-    :: Bool -> Socket -> STM a -> IO (Either a ([ByteString], SockAddr))
-recvDatagramsWith False s giveUp =
+    :: Maybe GROBuffer -> Socket -> STM a -> IO (Either a ([ByteString], SockAddr))
+recvDatagramsWith Nothing s giveUp =
     fmap (\(bs, sa) -> ([bs], sa)) <$> NSB.recvFromWith s 2048 giveUp
-recvDatagramsWith True s giveUp = do
-    -- Not cleared: only what is received is looked at.
-    fptr <- mallocForeignPtrBytes groBufferSize
+recvDatagramsWith (Just (GROBuffer fptr)) s giveUp =
     withReadable s giveUp $ withForeignPtr fptr $ \ptr -> do
         (sa, len, cmsgs, _) <- recvBufMsg s [(ptr, groBufferSize)] 64 mempty
         siz <- segmentSize cmsgs
-        return (segments siz $ fromForeignPtr fptr 0 len, sa)
+        -- Copied out at their own size: the buffer is used again, and a
+        -- datagram received alone does not take all of it.
+        let bss = map BS.copy $ segments siz $ fromForeignPtr fptr 0 len
+        foldr seq () bss `seq` return (bss, sa)
   where
     -- The size of the datagrams put together, if they were.
     segmentSize cmsgs = case lookupCmsg (CmsgId 17 104) cmsgs of
