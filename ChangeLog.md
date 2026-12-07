@@ -118,6 +118,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#310](https://github.com/kazu-yamamoto/quic/pull/310)
 * Let the caller supply the client socket with ccSocket
   [#311](https://github.com/kazu-yamamoto/quic/pull/311)
+* Order the default ciphers by what the CPU accelerates
+  [#312](https://github.com/kazu-yamamoto/quic/pull/312)
 
 ## 0.3.26
 
