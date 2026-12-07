@@ -1,4 +1,10 @@
-packages: . ../qmux/qmux
+packages: .
+-- qmux is not released yet.
+source-repository-package
+  type: git
+  location: https://github.com/kazu-yamamoto/qmux.git
+  tag: f51651a8ac4ef7d6b6659cd92e9e0e531c0f36c9
+  subdir: qmux
 -- time-manager 0.5.3 is not released yet.
 source-repository-package
   type: git
