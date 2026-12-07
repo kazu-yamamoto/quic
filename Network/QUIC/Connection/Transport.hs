@@ -25,6 +25,7 @@ quicTransport ~conn =
         { tSendControl = \frames -> sendStreamControl conn frames
         , tSendDatagram = \dat -> sendDatagramFrame conn dat
         , tIsClosed = isConnectionClosed conn
+        , tKeepAlive = keepAlive conn
         }
 
 -- | RFC 9000 Sec 12.4: frames of the stream layer go in 0-RTT or 1-RTT

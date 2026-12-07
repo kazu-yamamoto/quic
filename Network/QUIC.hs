@@ -128,7 +128,7 @@ module Network.QUIC (
 ) where
 
 import Network.QUIC.Connection
-import Network.QUIC.IO
+import Network.QUIC.IO hiding (keepAlive)
 import Network.QUIC.Info
 import Network.QUIC.Stream
 import Network.QUIC.Types
