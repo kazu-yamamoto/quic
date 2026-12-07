@@ -16,7 +16,9 @@ import Network.QUIC.Connection.Types
 import Network.QUIC.Connector
 import Network.QUIC.Imports
 import Network.QUIC.Parameters
+import Network.QUIC.Recovery.Persistent (getPTO)
 import Network.QUIC.Types
+import qualified Network.Socket as NS
 
 -- | The connection is the one being made: lazily, see 'newConnection'.
 quicTransport :: Connection -> Transport
@@ -27,6 +29,13 @@ quicTransport ~conn =
         , tIsClosed = isConnectionClosed conn
         , tKeepAlive = keepAlive conn
         , tAbort = abortConnection conn
+        , tPing = sendFrames conn RTT1Level [Ping]
+        , tSetNormalClose = setNormalClose conn
+        , tSockAddrs = do
+            mysa <- getPathSocket conn >>= NS.getSocketName
+            peersa <- peerSockAddr <$> getPathInfo conn
+            return (mysa, peersa)
+        , tProbeTimeout = getPTO $ connLDCC conn
         }
 
 -- | RFC 9000 Sec 12.4: frames of the stream layer go in 0-RTT or 1-RTT
