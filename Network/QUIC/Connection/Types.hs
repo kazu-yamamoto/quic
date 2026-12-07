@@ -252,6 +252,11 @@ gsoMaxSegments = 64
 type Recv = STM ReceivedPacket
 
 -- For migration, two SockAddr for the peer are contained.
+
+-- | Ack-eliciting packets not acknowledged yet, and whether a timer to
+--   acknowledge them is running.
+data DelayedAck = DelayedAck Int Bool
+
 data PeerInfo = PeerInfo
     { currPathInfo :: PathInfo
     , prevPathInfo :: Maybe PathInfo
@@ -335,8 +340,7 @@ data Connection = Connection
     , queuedControls    :: TVar Int
     -- ^ Control frames in 'outputQ' which the sender has not taken yet.
     , shared            :: Shared
-    , delayedAckCount   :: IORef Int
-    , delayedAckCancel  :: IORef (IO ())
+    , delayedAckState   :: IORef DelayedAck
     , -- State
       peerPacketNumber  :: Array EncryptionLevel (IORef PacketNumber)
     -- ^ The largest the peer has sent, by level.  0-RTT and 1-RTT share
@@ -483,8 +487,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     pathResponseRate  <- newRate
     queuedControls    <- newTVarIO 0
     shared            <- newShared
-    delayedAckCount   <- newIORef 0
-    delayedAckCancel  <- newIORef (return ())
+    delayedAckState   <- newIORef $ DelayedAck 0 False
     -- State
     peerPacketNumber  <- newPerSpace 0
     peerReceived      <- newPerSpace IntSet.empty
