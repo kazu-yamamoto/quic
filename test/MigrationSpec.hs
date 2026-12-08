@@ -125,6 +125,16 @@ spec = do
                             OutControl RTT1Level [RetireConnectionID n] -> return n
                             _ -> retired
                 retired `shouldReturn` 1
+        it "does not go back to a CID retired while it ran" $ do
+            (conn, _, _, pathInfo) <- setup
+            let cid2 = toCID "\2\2\2\2\2\2\2\2"
+                srt2 = StatelessResetToken $ Short.toShort $ BS.replicate 16 2
+            withAsync (validateMigration conn pathInfo True) $ \v -> do
+                _ <- challenges conn
+                addPeerCIDAndRetire conn (newCIDInfo 2 cid2 srt2) 2
+                    `shouldReturn` Just [0, 1]
+                wait v `shouldReturn` False
+                getPeerCID conn `shouldReturn` cid2
 
     -- The PTO probe is for the path in use.  A PATH_CHALLENGE for another
     -- path took it, and the probe went to that path instead.

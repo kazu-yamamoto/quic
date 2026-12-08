@@ -389,12 +389,8 @@ validatePath conn pathInfo (Just cidInfo)
         setChallenges conn pathInfo pdat
         putOutput conn $ challengeOutput conn pathInfo [PathChallenge pdat]
         ok <- waitResponse conn pathInfo
-        when ok $ retire $ cidInfoSeq cidInfo
+        when ok $ retirePeerCIDOnce conn $ cidInfoSeq cidInfo
         return ok
-  where
-    retire n = do
-        retirePeerCID conn n
-        putOutput conn $ OutControl RTT1Level [RetireConnectionID n]
 validatePath conn pathInfo (Just cidInfo) = do
     pdat <- newPathData
     setChallenges conn pathInfo pdat
@@ -443,14 +439,30 @@ validateMigration conn pathInfo cidChanged = do
         case mold of
             Nothing -> return ()
             Just old -> do
-                spurious <- atomically $ do
+                -- The old CID may have been retired meanwhile by a
+                -- NEW_CONNECTION_ID: then the one in use is kept.
+                mspurious <- atomically $ do
                     db <- readTVar $ peerCIDDB conn
-                    setPeerCID conn old (triggeredByMe db)
-                    return $ usedCIDInfo db
-                let n = cidInfoSeq spurious
-                retirePeerCID conn n
-                putOutput conn $ OutControl RTT1Level [RetireConnectionID n]
+                    if IntMap.member (cidInfoSeq old) (cidInfos db)
+                        then do
+                            setPeerCID conn old (triggeredByMe db)
+                            return $ Just $ usedCIDInfo db
+                        else return Nothing
+                case mspurious of
+                    Nothing -> return ()
+                    Just spurious -> retirePeerCIDOnce conn $ cidInfoSeq spurious
     return ok
+
+-- | Retiring the peer's CID and sending RETIRE_CONNECTION_ID, unless it
+--   has been retired already.
+retirePeerCIDOnce :: Connection -> Int64 -> IO ()
+retirePeerCIDOnce conn@Connection{..} n = do
+    present <- atomically $ do
+        db <- readTVar peerCIDDB
+        let p = IntMap.member n (cidInfos db)
+        when p $ writeTVar peerCIDDB $ del n db
+        return p
+    when present $ putOutput conn $ OutControl RTT1Level [RetireConnectionID n]
 
 -- | A server sends the challenge to the path it is for, which may not be
 --   the one in use by the time it leaves.  A client's socket may be
