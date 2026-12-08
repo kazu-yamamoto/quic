@@ -175,6 +175,10 @@ data Scenario
     | -- | As 'ForwardAside', but from an IPv6 socket to the server's
       --   @[::1]:15003@, a socket of the server other than the client's.
       ForwardAside6 (MVar ())
+    | -- | Once the first MVar is filled, relay the client's short-header
+      --   datagrams through another socket, which answers; once the second
+      --   is, through the first one again: a move and a return.
+      MoveAndBack (MVar ()) (MVar ())
 
 withPipe :: Scenario -> IO () -> IO ()
 withPipe = withPipeWith False
@@ -264,6 +268,8 @@ withPipeWith stray scenario body = do
         peerRef <- newIORef Nothing
         -- The CIDs of the server's first long-header packet.
         cidsRef <- newIORef Nothing
+        -- Whether 'MoveAndBack' relays through the other socket now.
+        movedRef <- newIORef False
         -- from client
         tid0 <- forkIO $ do
             -- Wait for the client to introduce itself, and take the first
@@ -319,6 +325,13 @@ withPipeWith stray scenario body = do
                                 ForwardAside6 trigger
                                     | BS.head bs1 .&. 0x80 == 0 ->
                                         isJust <$> tryTakeMVar trigger
+                                MoveAndBack there back
+                                    | BS.head bs1 .&. 0x80 == 0 -> do
+                                        t <- isJust <$> tryTakeMVar there
+                                        when t $ writeIORef movedRef True
+                                        b <- isJust <$> tryTakeMVar back
+                                        when b $ writeIORef movedRef False
+                                        readIORef movedRef
                                 _ -> return False
                             let (sock, dst) = case (aside, m6) of
                                     (True, Just (s6, sa6)) -> (s6, sa6)
@@ -352,6 +365,12 @@ withPipeWith stray scenario body = do
                 Just sa <- readIORef peerRef
                 bs <- mk dcid scid
                 void $ sendTo sockC bs sa
+            -- What the server sends to the other socket goes to the client.
+            MoveAndBack _ _ -> relayLoop stop sockA $ \(bs, _) -> do
+                mpeer <- readIORef peerRef
+                case mpeer of
+                    Nothing -> return ()
+                    Just sa -> void $ sendTo sockC bs sa
             _ -> return ()
         return (stop, tid0, tid1, tid2)
     -- Telling these threads to stop rather than killing them: a thread

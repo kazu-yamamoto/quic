@@ -510,6 +510,8 @@ spec = do
                         , BS.replicate 1024 0x11
                         ]
         it "follows a client that rebinds" $ testRebindPath cc sc waitS
+        it "follows a client back to the address it left" $
+            testReturnPath cc sc waitS
         it "goes back when the new one is not validated" $
             testSpuriousMigration cc sc waitS 1500000
         -- RFC 9000 Sec 9.3.3.  The new path answers nothing, so a
@@ -2474,6 +2476,32 @@ testRebindPath cc sc waitS = do
                         threadDelay 100000
                         untilMoved (n - 1)
             untilMoved 20
+
+-- | RFC 9000 Sec 9.3: a client that moves and then comes back to the
+--   address it left is followed back there too.
+testReturnPath :: C.ClientConfig -> ServerConfig -> IO () -> IO ()
+testReturnPath cc sc waitS = do
+    paths <- newEmptyMVar
+    there <- newEmptyMVar
+    back <- newEmptyMVar
+    withPipe (MoveAndBack there back) $
+        withAsync (pathEchoServer sc paths) $ \_ -> do
+            waitS
+            C.run cc $ \conn -> do
+                strm <- stream conn
+                echo strm "ping1" `shouldReturn` Just "ping1"
+                original <- takeMVar paths
+                let untilPath _ (0 :: Int) = expectationFailure "the server did not follow"
+                    untilPath ok n = do
+                        echo strm "ping" `shouldReturn` Just "ping"
+                        p <- takeMVar paths
+                        unless (ok p) $ do
+                            threadDelay 100000
+                            untilPath ok (n - 1)
+                putMVar there ()
+                untilPath (/= original) 30
+                putMVar back ()
+                untilPath (== original) 30
 
 -- | RFC 9000 Sec 9.3.2: a packet of the client's, forwarded from another
 --   address, moves the server there, and the validation of that address

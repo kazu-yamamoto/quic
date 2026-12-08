@@ -470,17 +470,22 @@ checkMigration conn dCID sock peersa cidChanged = do
     mPathInfo <- findPathInfo conn peersa
     current <- peerSockAddr <$> getPathInfo conn
     case mPathInfo of
-        -- The previous path: the peer is still there.
-        Just _ | peersa /= current -> abandonMigration conn
-        Just _ -> return ()
-        Nothing -> do
-            -- Claimed before the thread rather than inside it, so that a
-            -- peer moving gets one thread for the migration and not one
-            -- for every packet.
-            claimed <- claimMigration conn
-            when claimed $
-                forkManaged conn "QUIC migration" $
-                    onClientMigration conn dCID sock peersa cidChanged
+        Just _ | peersa == current -> return ()
+        -- The previous path: the peer is still there if the new one is
+        -- being validated, and has come back to it if not.
+        Just _ -> do
+            abandoned <- abandonMigration conn
+            unless abandoned migrate
+        Nothing -> migrate
+  where
+    -- Claimed before the thread rather than inside it, so that a peer
+    -- moving gets one thread for the migration and not one for every
+    -- packet.
+    migrate = do
+        claimed <- claimMigration conn
+        when claimed $
+            forkManaged conn "QUIC migration" $
+                onClientMigration conn dCID sock peersa cidChanged
 
 -- | Frames that do not move the peer (RFC 9000 Sec 9.1).
 isProbing :: Frame -> Bool

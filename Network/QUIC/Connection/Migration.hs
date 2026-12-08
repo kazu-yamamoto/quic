@@ -543,13 +543,15 @@ waitResponse conn@Connection{..} pathInfo = do
 
 -- | RFC 9000 Sec 9.3.2: a newer packet from the last validated address
 --   ends the validation of the new one, which then fails at once and
---   sends us back there.
-abandonMigration :: Connection -> IO ()
+--   sends us back there.  False if no validation was under way.
+abandonMigration :: Connection -> IO Bool
 abandonMigration Connection{..} = atomically $ do
     s <- readTVar migrationState
     case s of
-        SendChallenge{} -> writeTVar migrationState MigrationAbandoned
-        _ -> return ()
+        SendChallenge{} -> do
+            writeTVar migrationState MigrationAbandoned
+            return True
+        _ -> return False
 
 checkResponse :: Connection -> PathData -> IO ()
 checkResponse Connection{..} pdat = do
