@@ -56,6 +56,8 @@ module Network.QUIC.Recovery (
     lostCandidates,
     recoveryCC,
     ptoPing,
+    timerInfoQ,
+    TimerInfoQ (..),
     congestionRecoveryStartTime,
     SentPackets (..),
     qlogSent,

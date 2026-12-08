@@ -37,6 +37,7 @@ module Network.QUIC.Recovery.Types (
     qlogLossTimerExpired,
 ) where
 
+import Control.Concurrent (MVar, newMVar)
 import Control.Concurrent.STM
 import Data.IORef
 import Data.List (intersperse)
@@ -317,6 +318,9 @@ data LDCC = LDCC
     , previousRTT1PPNs :: IORef PeerPacketNumbers -- for RTT1
     -- Pending timer value
     , timerInfoQ :: TVar TimerInfoQ
+    , -- Taken while the timer is decided on and set, which the sender,
+      -- the receiver and the timer itself all do.
+      timerLock :: MVar ()
     }
 
 makePPN :: IO (Array EncryptionLevel (IORef PeerPacketNumbers))
@@ -352,6 +356,7 @@ newLDCC cs qLog put =
         <*> makePPN
         <*> newIORef emptyPeerPacketNumbers
         <*> newTVarIO Empty
+        <*> newMVar ()
 
 instance KeepQlog LDCC where
     keepQlog = ldccQlogger
