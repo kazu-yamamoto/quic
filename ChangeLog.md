@@ -120,6 +120,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#311](https://github.com/kazu-yamamoto/quic/pull/311)
 * Order the default ciphers by what the CPU accelerates
   [#312](https://github.com/kazu-yamamoto/quic/pull/312)
+* Do not go back to a peer CID retired during a failed migration
+  [#313](https://github.com/kazu-yamamoto/quic/pull/313)
 
 ## 0.3.26
 
