@@ -2,7 +2,10 @@
 
 module RecoverySpec where
 
+import Control.Concurrent (getNumCapabilities, setNumCapabilities)
+import Control.Concurrent.Async (concurrently)
 import Control.Concurrent.STM
+import qualified Control.Exception as E
 import Data.ByteString.Short ()
 import Data.Maybe (isJust)
 import qualified Data.Sequence as Seq
@@ -51,6 +54,36 @@ spec = do
             atomically $ writeTVar (encryptionLevel cs) RTT1Level
             onAckReceived ldcc HandshakeLevel (AckInfo 0 0 []) 0
             getPtoTimeAndSpace ldcc `shouldReturn` Nothing
+    -- An ACK that leaves nothing in flight cancelled the timer that a
+    -- packet sent meanwhile on another thread had just armed.
+    describe "the loss detection timer" $
+        it "stays armed for a packet sent while an ACK cancels it" $ do
+            let once = do
+                    cs <- newConnState Server
+                    atomically $ writeTVar (connectionState cs) Established
+                    ldcc <- newLDCC cs (\_ -> return ()) (\_ _ -> return ())
+                    now <- getTimeMicrosecond
+                    let pkt pn =
+                            (sp pn True now)
+                                { spEncryptionLevel = RTT1Level
+                                , spSentBytes = 1200
+                                , spPlainPacket = PlainPacket (Short $ toCID "") (Plain (Flags 0) pn [Ping] 0)
+                                }
+                    onPacketSent ldcc $ pkt 0
+                    _ <-
+                        concurrently
+                            (onPacketSent ldcc $ pkt 1)
+                            (onAckReceived ldcc RTT1Level (AckInfo 0 0 []) 0)
+                    q <- readTVarIO $ timerInfoQ ldcc
+                    return $ case q of
+                        Empty -> 1 :: Int
+                        Next _ -> 0
+            -- Two capabilities at least, or the threads never overlap.
+            n <- getNumCapabilities
+            lost <-
+                E.bracket_ (setNumCapabilities (max 4 n)) (setNumCapabilities n) $
+                    sum <$> mapM (const once) [1 .. 200000 :: Int]
+            lost `shouldBe` 0
     -- RFC 9002 B.8: only packets in flight make a congestion event.
     describe "a lost packet" $ do
         let lostWith frames = do

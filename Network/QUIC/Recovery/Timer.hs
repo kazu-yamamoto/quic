@@ -10,6 +10,7 @@ module Network.QUIC.Recovery.Timer (
     ldccTimer,
 ) where
 
+import Control.Concurrent (withMVar)
 import Control.Concurrent.STM
 import qualified Control.Exception as E
 import qualified Data.Sequence as Seq
@@ -141,7 +142,7 @@ ldccTimer stop ldcc@LDCC{..} = loop
             loop
 
 updateWithNext :: LDCC -> IO ()
-updateWithNext ldcc@LDCC{..} = do
+updateWithNext ldcc@LDCC{..} = withMVar timerLock $ \_ -> do
     x <- readTVarIO timerInfoQ
     case x of
         Empty -> return ()
@@ -185,8 +186,14 @@ updateLossDetectionTimer' ldcc@LDCC{..} tmi = do
 -- went on being sent: bytes in flight climbed to the congestion window, the
 -- sender stopped, and nothing was left to declare the loss that would have
 -- freed it.
+--
+-- Under the lock: an ACK that found nothing in flight and so cancelled the
+-- timer could otherwise undo the timer just set for a packet sent meanwhile.
 setLossDetectionTimer :: LDCC -> IO ()
-setLossDetectionTimer ldcc@LDCC{..} = do
+setLossDetectionTimer ldcc = withMVar (timerLock ldcc) $ \_ -> setLossDetectionTimer' ldcc
+
+setLossDetectionTimer' :: LDCC -> IO ()
+setLossDetectionTimer' ldcc@LDCC{..} = do
     mtl <- getLossTimeAndSpace ldcc
     case mtl of
         Just (earliestLossTime, lvl) -> do
@@ -213,7 +220,7 @@ setLossDetectionTimer ldcc@LDCC{..} = do
                             updateLossDetectionTimer ldcc tmi
 
 beforeAntiAmp :: LDCC -> IO ()
-beforeAntiAmp ldcc = cancelLossDetectionTimer ldcc
+beforeAntiAmp ldcc = withMVar (timerLock ldcc) $ \_ -> cancelLossDetectionTimer ldcc
 
 ----------------------------------------------------------------
 
