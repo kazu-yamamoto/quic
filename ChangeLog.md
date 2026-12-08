@@ -122,6 +122,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#312](https://github.com/kazu-yamamoto/quic/pull/312)
 * Do not go back to a peer CID retired during a failed migration
   [#313](https://github.com/kazu-yamamoto/quic/pull/313)
+* Follow a client back to the address it left
+  [#314](https://github.com/kazu-yamamoto/quic/pull/314)
 
 ## 0.3.26
 
