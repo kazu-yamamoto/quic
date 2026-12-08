@@ -124,6 +124,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#313](https://github.com/kazu-yamamoto/quic/pull/313)
 * Follow a client back to the address it left
   [#314](https://github.com/kazu-yamamoto/quic/pull/314)
+* Set the loss detection timer under a lock
+  [#315](https://github.com/kazu-yamamoto/quic/pull/315)
 
 ## 0.3.26
 
