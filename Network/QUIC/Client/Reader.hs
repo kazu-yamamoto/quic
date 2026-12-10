@@ -51,7 +51,9 @@ readerClient retired s0 conn = handleLogUnit logAction $ (`E.finally` leave) $ d
     -- The socket is bound when it is made ('connectOrBind').
     connected <- getSockConnected conn
     peersa0 <- peerSockAddr <$> getPathInfo conn
-    gro <- enableGRO s0
+    -- GRO where GSO is: not if it is turned off ('ccUseGSO').
+    useGSO <- isJust <$> readIORef (connSendGSO conn)
+    gro <- if useGSO then enableGRO s0 else return Nothing
     let recv giveUp = do
             r <- recvDatagramsWith gro s0 giveUp
             case r of

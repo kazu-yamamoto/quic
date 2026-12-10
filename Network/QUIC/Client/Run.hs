@@ -287,11 +287,11 @@ createClientConnection conf@ClientConfig{..} verInfo = do
             flip E.onException (setDead conn >> freeResources conn) $ do
                 setSockConnected conn ccSockConnected
                 case udpGSO of
-                    Nothing -> return ()
-                    Just gso -> setSendGSO conn $ Just $ \buf siz seg -> do
+                    Just gso | ccUseGSO -> setSendGSO conn $ Just $ \buf siz seg -> do
                         (s, _) <- readIORef sref
                         PeerInfo pinfo _ <- readIORef piref
                         gso s (peerSockAddr pinfo) buf siz seg
+                    _ -> return ()
                 -- What RFC 9000 Sec 7.4.1 has a client remember, for 0-RTT
                 -- alone.
                 when (remembers conf) $ modifytPeerParameters conn ccResumption

@@ -396,7 +396,7 @@ dispatcher
     -> IO ()
 dispatcher d conf stvar forkConnection mysock = do
     labelMe "QUIC dispatcher"
-    gro <- enableGRO mysock
+    gro <- if scUseGSO conf then enableGRO mysock else return Nothing
     handleLogUnit logAction $ loop gro
   where
     -- The receive and the stop variable are waited for at once, so stopping
