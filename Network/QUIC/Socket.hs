@@ -24,6 +24,7 @@ import Data.Word (Word8)
 import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
 import Foreign.Ptr (Ptr, castPtr)
 import Foreign.C.Error (Errno (..), eINVAL, eIO, eNOPROTOOPT, eOPNOTSUPP)
+import Foreign.C.Types (CInt)
 import Foreign.Storable (peek)
 import GHC.IO.Exception (IOException (..))
 import qualified Network.Socket.ByteString as NSB
@@ -115,16 +116,20 @@ serverSocket ip = E.bracketOnError open unsafeClose $ \s -> do
     family = sockAddrFamily sa
     open = socket family Datagram defaultProtocol
 
+-- | From Linux's @<netinet/udp.h>@, which the network package does not have.
+solUDP, udpGRO :: CInt
+solUDP = 17 -- SOL_UDP
+udpGRO = 104 -- UDP_GRO
+
 -- | Sending a buffer as datagrams of the given size at once, where the
 --   platform can: UDP GSO (UDP_SEGMENT, Linux 4.18).  The last datagram
 --   may be shorter.
 udpGSO :: Maybe (Socket -> SockAddr -> Ptr Word8 -> Int -> Int -> IO ())
 #if defined(linux_HOST_OS)
 udpGSO = Just $ \s sa buf len seg ->
-    void $ sendBufMsg s sa [(buf, len)] [Cmsg udpSegment (size seg)] mempty
+    void $ sendBufMsg s sa [(buf, len)] [Cmsg (CmsgId solUDP udpSegment) (size seg)] mempty
   where
-    -- SOL_UDP and UDP_SEGMENT
-    udpSegment = CmsgId 17 103
+    udpSegment = 103 -- UDP_SEGMENT
     size seg = unsafeCreate 2 $ \p -> poke (castPtr p) (fromIntegral seg :: Word16)
 #else
 udpGSO = Nothing
@@ -148,9 +153,8 @@ newtype GROBuffer = GROBuffer (ForeignPtr Word8)
 enableGRO :: Socket -> IO (Maybe GROBuffer)
 #if defined(linux_HOST_OS)
 enableGRO s = do
-    -- SOL_UDP and UDP_GRO
     ok <-
-        (True <$ setSocketOption s (SockOpt 17 104) 1)
+        (True <$ setSocketOption s (SockOpt solUDP udpGRO) 1)
             `E.catch` \(_ :: E.IOException) -> return False
     if ok
         then Just . GROBuffer <$> mallocForeignPtrBytes groBufferSize
@@ -176,7 +180,7 @@ recvDatagramsWith (Just (GROBuffer fptr)) s giveUp =
         foldr seq () bss `seq` return (bss, sa)
   where
     -- The size of the datagrams put together, if they were.
-    segmentSize cmsgs = case lookupCmsg (CmsgId 17 104) cmsgs of
+    segmentSize cmsgs = case lookupCmsg (CmsgId solUDP udpGRO) cmsgs of
         Just (Cmsg _ dat)
             | BS.length dat >= 4 -> do
                 let (fp, _) = toForeignPtr0 dat
