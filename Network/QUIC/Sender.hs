@@ -604,11 +604,11 @@ sendCryptoFragments conn lcs = do
 
 ----------------------------------------------------------------
 
--- | What the STREAM frames of a packet may take: the data a 1200-octet
---   packet has room for past 'packetOverhead', kept for its header, an ACK
---   frame and the AEAD tag, and the header of one STREAM frame.
-streamBudget :: Int
-streamBudget = defaultQUICPacketSize - packetOverhead + streamFrameMaxOverhead
+-- | What the STREAM frames of a packet of the given size may take: what it
+--   has room for past 'packetOverhead', kept for its header, an ACK frame
+--   and the AEAD tag, and the header of one STREAM frame.
+streamBudget :: Int -> Int
+streamBudget maxSiz = maxSiz - packetOverhead + streamFrameMaxOverhead
 
 -- | Sending what the streams have queued, once the congestion window has
 --   room for it.  Taken from the queue only then: waiting, it stays there,
@@ -643,19 +643,17 @@ sendStreams conn = do
             `orElse` (isEmptyOutputSTM conn >>= check . not)
     sendOne mx = do
         maxSiz <- getMaxPacketSize conn
-        msf <- takeStreamFrames conn streamBudget
+        msf <- takeStreamFrames conn (streamBudget maxSiz)
         case msf of
             -- All of it was for reset streams: the probe is still owed.
             Nothing -> mapM_ (sendPingPacket conn) mx
-            Just StreamFrames{..} -> do
+            Just sf -> do
                 ready <- isConnection1RTTReady conn
                 let lvl
                         | ready = RTT1Level
                         | otherwise = RTT0Level
-                spkts <- construct conn lvl sfFrames False
-                sendBuilt conn Nothing maxSiz mx $
-                    withStreamResets (streamResets sfCarried) spkts
-                mapM_ syncFinTx sfFinished
+                streamPackets conn lvl sf >>= sendBuilt conn Nothing maxSiz mx
+                mapM_ syncFinTx $ sfFinished sf
 
 -- | Sending up to the given number of full packets of stream data at
 --   once with GSO.  Ack-eliciting packets are padded to the full size
@@ -687,17 +685,17 @@ sendStreamsGSO conn gso maxSiz k = do
     fill i acc fins off
         | i >= k = return (reverse acc, fins, off)
         | otherwise = do
-            msf <- takeStreamFrames conn streamBudget
+            msf <- takeStreamFrames conn (streamBudget maxSiz)
             case msf of
                 Nothing -> return (reverse acc, fins, off)
-                Just StreamFrames{..} -> do
-                    xs <- construct conn RTT1Level sfFrames False
-                    case withStreamResets (streamResets sfCarried) xs of
+                Just sf -> do
+                    xs <- streamPackets conn RTT1Level sf
+                    case xs of
                         [spkt] -> do
                             let buf = SizedBuffer (buf0 `plusPtr` off) maxSiz
                             (bytes, padlen) <-
                                 encodePlainPacket conn buf (spPlainPacket spkt) (Just maxSiz)
-                            let fins' = sfFinished ++ fins
+                            let fins' = sfFinished sf ++ fins
                                 acc' = fixSentPacket spkt bytes padlen : acc
                             if
                                 -- No key any more: nothing to send.
@@ -708,9 +706,15 @@ sendStreamsGSO conn gso maxSiz k = do
                         -- Not one packet: on its own, after what is here.
                         spkts -> do
                             sendBuilt conn Nothing maxSiz Nothing spkts
-                            return (reverse acc, sfFinished ++ fins, off)
+                            return (reverse acc, sfFinished sf ++ fins, off)
 
 ----------------------------------------------------------------
+
+-- | The packets of the STREAM frames taken, each knowing the streams it
+--   carries data of, so that none is sent again once they are reset.
+streamPackets :: Connection -> EncryptionLevel -> StreamFrames -> IO [SentPacket]
+streamPackets conn lvl StreamFrames{..} =
+    withStreamResets (streamResets sfCarried) <$> construct conn lvl sfFrames False
 
 -- | A datagram the socket would not take is lost like any other, and
 --   recovery sends what it carried again.  ENETUNREACH while the network
