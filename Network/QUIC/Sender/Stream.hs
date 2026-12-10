@@ -54,9 +54,8 @@ takeStreamFrames conn budget = do
         | otherwise = do
             _ <- takeSendStreamQ conn
             fin' <- packFin conn s fin
-            let frame = StreamF (streamId s) off dats fin'
-                sb = if fin' then (s :) else id
-            loop s frame (len + streamFrameMaxOverhead) id sb (s :)
+            let sb = if fin' then (s :) else id
+            loop s off dats fin' (len + streamFrameMaxOverhead) id sb (s :)
     -- Giving the application a moment, so that what it is about to queue
     -- goes out in the same packet.
     peekMore = do
@@ -77,15 +76,19 @@ takeStreamFrames conn budget = do
                     peekLive
                 else return mx
         Nothing -> return mx
+    -- The frame being filled is that of the stream given, from the offset
+    -- given, and is made only once it is full.
     loop
         :: Stream
-        -> Frame
+        -> Offset
+        -> [StreamData]
+        -> Bool
         -> Int
         -> ([Frame] -> [Frame])
         -> ([Stream] -> [Stream])
         -> ([Stream] -> [Stream])
         -> IO StreamFrames
-    loop s frame total build sb cb = do
+    loop s off dats fin total build sb cb = do
         mx <- peekMore
         case mx of
             Nothing -> done
@@ -95,9 +98,6 @@ takeStreamFrames conn budget = do
                 -- Merged only where it follows on.
                 let sid = streamId s
                     sid1 = streamId s1
-                    (off, dats) = case frame of
-                        StreamF _ o d _ -> (o, d)
-                        _ -> error "takeStreamFrames"
                     merged = sid == sid1 && off + fromIntegral (totalLen dats) == off1
                     cost
                         | merged = len1
@@ -109,14 +109,11 @@ takeStreamFrames conn budget = do
                         fin1' <- packFin conn s1 fin1 -- must be after takeSendStreamQ
                         let sb1 = if fin1' then sb . (s1 :) else sb
                         if merged
-                            then do
-                                let frame1 = StreamF sid off (dats ++ dats1) fin1'
-                                loop s1 frame1 total1 build sb1 cb
-                            else do
-                                let frame1 = StreamF sid1 off1 dats1 fin1'
-                                loop s1 frame1 total1 (build . (frame :)) sb1 (cb . (s1 :))
+                            then loop s1 off (dats ++ dats1) fin1' total1 build sb1 cb
+                            else loop s1 off1 dats1 fin1' total1 (build . (frame :)) sb1 (cb . (s1 :))
                     else done
       where
+        frame = StreamF (streamId s) off dats fin
         done = return $ StreamFrames (build [frame]) (sb []) (cb [])
 
 -- | Taking the FIN queued right after, if it is for the same stream.
