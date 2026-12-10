@@ -52,7 +52,7 @@ readerClient retired s0 conn = handleLogUnit logAction $ (`E.finally` leave) $ d
     connected <- getSockConnected conn
     peersa0 <- peerSockAddr <$> getPathInfo conn
     -- GRO where GSO is: not if it is turned off ('ccUseGSO').
-    useGSO <- isJust <$> readIORef (connSendGSO conn)
+    useGSO <- isJust <$> readIORef (connGSO conn)
     gro <- if useGSO then enableGRO s0 else return Nothing
     let recv giveUp = do
             r <- recvDatagramsWith gro s0 giveUp

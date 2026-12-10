@@ -31,7 +31,8 @@ module Network.QUIC.Connection.Misc (
     delayedAck,
     resetDealyedAck,
     setMaxPacketSize,
-    setSendGSO,
+    setupGSO,
+    disableGSO,
     forkManaged,
     waitManaged,
     killReaders,
@@ -67,6 +68,7 @@ import Control.Concurrent.STM (
     writeTVar,
  )
 import qualified Control.Exception as E
+import Foreign.Marshal.Alloc (free, mallocBytes)
 import qualified Control.Monad.STM as STM
 import Network.Socket (SockAddr, Socket, unsafeClose)
 import qualified System.ThreadManager as T
@@ -79,6 +81,7 @@ import Network.QUIC.Connector
 import Network.QUIC.Imports
 import Network.QUIC.Parameters
 import Network.QUIC.Recovery (getPTO)
+import Network.QUIC.Socket (udpGSO)
 import Network.QUIC.Stream (streamId, tableStreams)
 import Network.QUIC.Types
 
@@ -258,9 +261,23 @@ resetDealyedAck Connection{..} =
 
 ----------------------------------------------------------------
 
--- | Sending with UDP GSO from now on, or no more.
-setSendGSO :: Connection -> Maybe SendGSO -> IO ()
-setSendGSO conn = writeIORef (connSendGSO conn)
+-- | Sending with UDP GSO, where the platform has it and it is wanted, to
+--   the socket and the address the action gives at the time.  Its buffer
+--   is freed with the connection.
+setupGSO :: Connection -> Bool -> IO (Socket, SockAddr) -> IO ()
+setupGSO conn use target = case udpGSO of
+    Just gso | use -> do
+        buf <- mallocBytes gsoBufferSize
+        addResource conn $ free buf
+        let send b len seg = do
+                (s, sa) <- target
+                gso s sa b len seg
+        writeIORef (connGSO conn) $ Just $ GSO send $ SizedBuffer buf gsoBufferSize
+    _ -> return ()
+
+-- | No more GSO: the kernel has refused it.
+disableGSO :: Connection -> IO ()
+disableGSO conn = writeIORef (connGSO conn) Nothing
 
 setMaxPacketSize :: Connection -> Int -> IO ()
 setMaxPacketSize Connection{..} n = writeIORef (maxPacketSize connState) n

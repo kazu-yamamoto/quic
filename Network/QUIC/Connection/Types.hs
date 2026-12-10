@@ -243,6 +243,9 @@ type Send = Buffer -> Int -> IO ()
 --   buffer, its length and the size.  The last datagram may be shorter.
 type SendGSO = Buffer -> Int -> Int -> IO ()
 
+-- | UDP GSO in use: how to send, and the buffer it sends from.
+data GSO = GSO SendGSO SizedBuffer
+
 -- | How large a buffer GSO sends at most, and in how many datagrams
 --   (Linux's UDP_MAX_SEGMENTS).
 gsoBufferSize, gsoMaxSegments :: Int
@@ -302,7 +305,7 @@ data Connection = Connection
     , connQLog          :: QLogger
     , connHooks         :: Hooks
     , connSend          :: ~Send -- ~ for testing
-    , connSendGSO       :: IORef (Maybe SendGSO)
+    , connGSO           :: IORef (Maybe GSO)
     -- ^ Where the platform has it, and until it fails
     , connRecv          :: ~Recv -- ~ for testing
     -- Manage
@@ -401,8 +404,6 @@ data Connection = Connection
     , -- Resources
       encodeBuf         :: Buffer
     , encryptRes        :: SizedBuffer
-    , gsoRes            :: SizedBuffer
-    -- ^ For the datagrams sent at once with GSO
     , decryptBuf        :: Buffer
     , connResources     :: IORef (IO ())
     , connCloseSent     :: IORef Bool
@@ -531,11 +532,9 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     encodeBuf         <- mallocBytes bufsiz -- used sender or closere
     encryptBuf        <- mallocBytes bufsiz
     let encryptRes = SizedBuffer encryptBuf bufsiz -- used sender
-    gsoBuf            <- mallocBytes gsoBufferSize -- used sender
-    let gsoRes = SizedBuffer gsoBuf gsoBufferSize
-    connSendGSO       <- newIORef Nothing
+    connGSO           <- newIORef Nothing
     decryptBuf        <- mallocBytes bufsiz -- used receiver
-    connResources     <- newIORef (free encodeBuf >> free encryptBuf >> free gsoBuf >> free decryptBuf)
+    connResources     <- newIORef (free encodeBuf >> free encryptBuf >> free decryptBuf)
     connCloseSent     <- newIORef False
     connNormalClose   <- newIORef Nothing
     connCloserOwnsSocket <- newIORef False

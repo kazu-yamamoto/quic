@@ -627,7 +627,7 @@ sendStreams conn = do
         Just (Just lvl)
             | lvl `elem` [InitialLevel, HandshakeLevel] -> sendPingPacket conn lvl
         Just Nothing -> do
-            mgso <- readIORef $ connSendGSO conn
+            mgso <- readIORef $ connGSO conn
             established <- isConnectionEstablished conn
             room <- atomically $ windowRoomSTM ldcc
             let k = minimum [gsoMaxSegments, room `div` maxSiz, gsoBufferSize `div` maxSiz]
@@ -659,9 +659,9 @@ sendStreams conn = do
 --   once with GSO.  Ack-eliciting packets are padded to the full size
 --   (see 'sendBuilt'), so all but the last are the same size, which GSO
 --   asks.
-sendStreamsGSO :: Connection -> SendGSO -> Int -> Int -> IO ()
-sendStreamsGSO conn gso maxSiz k = do
-    (spkts, finished, bytes) <- fill 0 [] [] 0
+sendStreamsGSO :: Connection -> GSO -> Int -> Int -> IO ()
+sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) maxSiz k = do
+    (spkts, finished, bytes, rest) <- fill 0 [] [] 0
     unless (null spkts) $ do
         pathInfo <- getPathInfo conn
         r <- E.try $ gso buf0 bytes maxSiz
@@ -672,22 +672,25 @@ sendStreamsGSO conn gso maxSiz k = do
                 -- now on, these first.
                 | gsoRefused e -> do
                     connDebugLog conn $ "GSO: " <> bhow e
-                    setSendGSO conn Nothing
+                    disableGSO conn
                     forM_ [0, maxSiz .. bytes - 1] $ \off ->
                         sendOrLose conn $
                             connSend conn (buf0 `plusPtr` off) (min maxSiz (bytes - off))
                 -- Lost like any datagram, as in 'sendOrLose'.
                 | otherwise -> connDebugLog conn $ "send: " <> bhow e
         accountSent conn pathInfo bytes spkts
-        mapM_ syncFinTx finished
+    -- What did not make one packet, after what was taken before it.
+    sendBuilt conn Nothing maxSiz Nothing rest
+    mapM_ syncFinTx finished
   where
-    SizedBuffer buf0 _ = gsoRes conn
+    -- The packets in the buffer, the streams whose FIN they carry, the
+    -- octets they take, and packets to send on their own after them.
     fill i acc fins off
-        | i >= k = return (reverse acc, fins, off)
+        | i >= k = return (reverse acc, fins, off, [])
         | otherwise = do
             msf <- takeStreamFrames conn (streamBudget maxSiz)
             case msf of
-                Nothing -> return (reverse acc, fins, off)
+                Nothing -> return (reverse acc, fins, off, [])
                 Just sf -> do
                     xs <- streamPackets conn RTT1Level sf
                     case xs of
@@ -699,14 +702,11 @@ sendStreamsGSO conn gso maxSiz k = do
                                 acc' = fixSentPacket spkt bytes padlen : acc
                             if
                                 -- No key any more: nothing to send.
-                                | bytes <= 0 -> return (reverse acc, fins', off)
+                                | bytes <= 0 -> return (reverse acc, fins', off, [])
                                 | bytes == maxSiz -> fill (i + 1) acc' fins' (off + bytes)
                                 -- Short: it can only be the last.
-                                | otherwise -> return (reverse acc', fins', off + bytes)
-                        -- Not one packet: on its own, after what is here.
-                        spkts -> do
-                            sendBuilt conn Nothing maxSiz Nothing spkts
-                            return (reverse acc, sfFinished sf ++ fins, off)
+                                | otherwise -> return (reverse acc', fins', off + bytes, [])
+                        spkts -> return (reverse acc, sfFinished sf ++ fins, off, spkts)
 
 ----------------------------------------------------------------
 
