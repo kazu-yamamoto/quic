@@ -128,9 +128,9 @@ sendBuilt
     -> [SentPacket]
     -> IO ()
 sendBuilt _ _ _ _ [] = return ()
-sendBuilt conn mdst maxSiz mx spkts0 = do
+sendBuilt conn mdst maxSiz mx (spkt0 : spkts0) = do
     when (isJust mx) $ qlogDebug conn $ Debug "probe new"
-    (sentPackets, leftsiz) <- buildPackets buf0 bufsiz0 maxSiz spkts0 id
+    (sentPackets, leftsiz) <- buildPackets buf0 bufsiz0 maxSiz spkt0 spkts0 id
     let bytes = bufsiz0 - leftsiz
     pathInfo <- maybe (getPathInfo conn) return mdst
     free <-
@@ -149,8 +149,8 @@ sendBuilt conn mdst maxSiz mx spkts0 = do
             s <- maybe (getSocket conn) return $ pathSocket pathInfo
             void $ NS.sendBufTo s buf bytes $ peerSockAddr pathInfo
     SizedBuffer buf0 bufsiz0 = encryptRes conn
-    buildPackets _ _ _ [] _ = error "sendPacket: buildPackets"
-    buildPackets buf bufsiz siz [spkt] build0 = do
+    -- Coalesced into one datagram, the last padded if it is to be.
+    buildPackets buf bufsiz siz spkt rest build0 = do
         let pkt = spPlainPacket spkt
             -- Pad only what can be acknowledged.  Padding puts a packet in
             -- flight (RFC 9002 Sec 2) and so spends congestion window, but it
@@ -162,28 +162,27 @@ sendBuilt conn mdst maxSiz mx spkts0 = do
             -- window and the sender never speaks again.  1-RTT only; the
             -- handshake has its own reasons to pad.
             mlen
+                | not (null rest) = Nothing
                 | spAckEliciting spkt = Just siz
                 | spEncryptionLevel spkt /= RTT1Level = Just siz
                 | otherwise = Nothing
         (bytes, padlen) <-
             encodePlainPacket conn (SizedBuffer buf bufsiz) pkt mlen
-        if bytes < 0
-            then return (build0 [], bufsiz)
-            else do
-                let sentPacket = fixSentPacket spkt bytes padlen
-                return (build0 [sentPacket], bufsiz - bytes)
-    buildPackets buf bufsiz siz (spkt : spkts) build0 = do
-        let pkt = spPlainPacket spkt
-        (bytes, padlen) <- encodePlainPacket conn (SizedBuffer buf bufsiz) pkt Nothing
-        if bytes < 0
-            then buildPackets buf bufsiz siz spkts build0
-            else do
-                let sentPacket = fixSentPacket spkt bytes padlen
-                let build0' = build0 . (sentPacket :)
-                    buf' = buf `plusPtr` bytes
-                    bufsiz' = bufsiz - bytes
-                    siz' = siz - spSentBytes sentPacket
-                buildPackets buf' bufsiz' siz' spkts build0'
+        let sentPacket = fixSentPacket spkt bytes padlen
+        case rest of
+            []
+                | bytes < 0 -> return (build0 [], bufsiz)
+                | otherwise -> return (build0 [sentPacket], bufsiz - bytes)
+            next : rest'
+                | bytes < 0 -> buildPackets buf bufsiz siz next rest' build0
+                | otherwise ->
+                    buildPackets
+                        (buf `plusPtr` bytes)
+                        (bufsiz - bytes)
+                        (siz - spSentBytes sentPacket)
+                        next
+                        rest'
+                        (build0 . (sentPacket :))
 
 -- | What follows the sending of packets, the octets given in all.
 accountSent :: Connection -> PathInfo -> Int -> [SentPacket] -> IO ()
