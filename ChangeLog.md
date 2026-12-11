@@ -128,6 +128,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#315](https://github.com/kazu-yamamoto/quic/pull/315)
 * Let the perf client close the connection
   [#317](https://github.com/kazu-yamamoto/quic/pull/317)
+* Send with UDP GSO and receive with UDP GRO on Linux
+  [#316](https://github.com/kazu-yamamoto/quic/pull/316)
 
 ## 0.3.26
 
