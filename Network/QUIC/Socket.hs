@@ -60,10 +60,10 @@ connectOrBind False s sa = bind s $ case sa of
     SockAddrInet6{} -> SockAddrInet6 0 0 (0, 0, 0, 0) 0
     _ -> SockAddrInet 0 0
 
+-- | Anything but IPv6 is taken as IPv4, as in 'connectOrBind'.
 sockAddrFamily :: SockAddr -> Family
-sockAddrFamily SockAddrInet{} = AF_INET
 sockAddrFamily SockAddrInet6{} = AF_INET6
-sockAddrFamily _ = error "sockAddrFamily"
+sockAddrFamily _ = AF_INET
 
 -- | Resolving the server and opening a socket for it.  'getAddrInfo' is a
 --   safe foreign call: it takes as long as the resolver does, and nothing

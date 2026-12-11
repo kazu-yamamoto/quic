@@ -106,11 +106,11 @@ spec = do
             ackDelayMicro 20 d `shouldBe` Microseconds maxBound
     describe "capAckInfo" $ do
         it "keeps an ACK frame that fits" $ do
-            let ai = toAckInfo [9, 8, 7, 5, 4]
+            let ai = toAckInfo 9 [8, 7, 5, 4]
             capAckInfo 64 ai `shouldBe` ai
         it "drops the oldest ranges of one that does not" $ do
             let pns = [0, 2 .. 1000] -- 501 ranges
-                ai@(AckInfo lpn _ _) = capAckInfo 64 $ toAckInfo $ reverse pns
+                ai@(AckInfo lpn _ _) = capAckInfo 64 $ toAckInfo 1000 [998, 996 .. 0]
             bs <- encodeFrames [Ack ai noDelay]
             BS.length bs `shouldSatisfy` (<= 64)
             BS.length bs `shouldSatisfy` (> 60)
@@ -122,7 +122,7 @@ spec = do
                     nub . sort . map (getSmall . getNonNegative) . getNonEmpty $
                         (xs :: NonEmptyList (NonNegative (Small PacketNumber)))
                 rs' = reverse rs
-            fromAckInfo (toAckInfo rs') `shouldBe` rs
+            fromAckInfo (ackOf rs') `shouldBe` rs
     describe "validAckInfo" $ do
         -- RFC 9000 Sec 19.3.1 walks the ranges down from the largest
         -- acknowledged; a gap that takes the walk below zero names packets
@@ -131,7 +131,7 @@ spec = do
             let rs =
                     nub . sort . map (getSmall . getNonNegative) . getNonEmpty $
                         (xs :: NonEmptyList (NonNegative (Small PacketNumber)))
-            validAckInfo (toAckInfo (reverse rs)) `shouldBe` True
+            validAckInfo (ackOf (reverse rs)) `shouldBe` True
         it "refuses a gap that reaches below zero" $
             validAckInfo (AckInfo 5 0 [(10, 0)]) `shouldBe` False
         it "refuses a first range longer than the largest acknowledged" $
@@ -140,3 +140,8 @@ spec = do
             validAckInfo (AckInfo 20 0 [(0, 100)]) `shouldBe` False
         it "accepts ranges that stop at zero" $
             validAckInfo (AckInfo 5 0 [(1, 2)]) `shouldBe` True
+
+-- | The ACK of packet numbers in descending order, at least one.
+ackOf :: [PacketNumber] -> AckInfo
+ackOf (l : ls) = toAckInfo l ls
+ackOf [] = error "ackOf"
