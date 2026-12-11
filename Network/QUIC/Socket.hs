@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 module Network.QUIC.Socket (
     serverSocket,
@@ -6,12 +7,39 @@ module Network.QUIC.Socket (
     resolveServer,
     natRebinding,
     connectOrBind,
+    udpGSO,
+    gsoRefused,
+    GROBuffer,
+    enableGRO,
+    recvDatagramsWith,
 ) where
 
 import qualified Control.Exception as E
+import Control.Concurrent.STM (STM)
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
+import Data.ByteString.Internal (fromForeignPtr, toForeignPtr0)
+import Data.Int (Int32)
+import Data.Word (Word8)
+import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
+import Foreign.Ptr (Ptr, castPtr)
+import Foreign.C.Error (Errno (..), eINVAL, eIO, eNOPROTOOPT, eOPNOTSUPP)
+import Foreign.C.Types (CInt)
+import Foreign.Storable (peek)
+import GHC.IO.Exception (IOException (..))
+import qualified Network.Socket.ByteString as NSB
+#if defined(linux_HOST_OS)
+import Control.Monad (void)
+import Foreign.ForeignPtr (mallocForeignPtrBytes)
+import Data.ByteString.Internal (unsafeCreate)
+import Data.Word (Word16)
+import Foreign.Storable (poke)
+#endif
 import Data.IP (IP, toSockAddr)
 import qualified Data.List.NonEmpty as NE
 import Network.Socket
+
+import Network.QUIC.Types.Constants (maximumUdpPayloadSize)
 
 -- | A new socket for the peer, connected to it if asked.  It is closed
 --   here if the connect fails, since nothing else holds it yet.
@@ -89,3 +117,87 @@ serverSocket ip = E.bracketOnError open unsafeClose $ \s -> do
     sa = toSockAddr ip
     family = sockAddrFamily sa
     open = socket family Datagram defaultProtocol
+
+-- | From Linux's @<netinet/udp.h>@, which the network package does not have.
+solUDP, udpGRO :: CInt
+solUDP = 17 -- SOL_UDP
+udpGRO = 104 -- UDP_GRO
+
+-- | Sending a buffer as datagrams of the given size at once, where the
+--   platform can: UDP GSO (UDP_SEGMENT, Linux 4.18).  The last datagram
+--   may be shorter.
+udpGSO :: Maybe (Socket -> SockAddr -> Ptr Word8 -> Int -> Int -> IO ())
+#if defined(linux_HOST_OS)
+udpGSO = Just $ \s sa buf len seg ->
+    void $ sendBufMsg s sa [(buf, len)] [Cmsg (CmsgId solUDP udpSegment) (size seg)] mempty
+  where
+    udpSegment = 103 -- UDP_SEGMENT
+    size seg = unsafeCreate 2 $ \p -> poke (castPtr p) (fromIntegral seg :: Word16)
+#else
+udpGSO = Nothing
+#endif
+
+-- | Whether the kernel refused GSO itself, for example a segment above
+--   the MTU or no checksum offload, rather than the datagrams failing
+--   as they would one by one.
+gsoRefused :: E.IOException -> Bool
+gsoRefused e = case ioe_errno e of
+    Nothing -> False
+    Just n -> Errno n `elem` [eINVAL, eIO, eNOPROTOOPT, eOPNOTSUPP]
+
+-- | Where one reader receives what GRO puts together.  Used again for
+--   each receive, so only one thread may receive into it.
+newtype GROBuffer = GROBuffer (ForeignPtr Word8)
+
+-- | Asking the kernel to hand over the datagrams of one sender that arrive
+--   back to back at once (UDP GRO, Linux 5.0), for 'recvDatagramsWith' to
+--   take apart.  A buffer for that if it will.
+enableGRO :: Socket -> IO (Maybe GROBuffer)
+#if defined(linux_HOST_OS)
+enableGRO s = do
+    ok <-
+        (True <$ setSocketOption s (SockOpt solUDP udpGRO) 1)
+            `E.catch` \(_ :: E.IOException) -> return False
+    if ok
+        then Just . GROBuffer <$> mallocForeignPtrBytes groBufferSize
+        else return Nothing
+#else
+enableGRO _ = return Nothing
+#endif
+
+-- | Receiving the datagrams which arrived together, with their sender:
+--   one, or several where GRO is on ('enableGRO'), all of the same size
+--   but the last.  The receive gives up once the 'STM' action succeeds.
+recvDatagramsWith
+    :: Maybe GROBuffer -> Socket -> STM a -> IO (Either a ([ByteString], SockAddr))
+recvDatagramsWith Nothing s giveUp =
+    fmap (\(bs, sa) -> ([bs], sa)) <$> NSB.recvFromWith s maximumUdpPayloadSize giveUp
+recvDatagramsWith (Just (GROBuffer fptr)) s giveUp =
+    withReadable s giveUp $ withForeignPtr fptr $ \ptr -> do
+        (sa, len, cmsgs, _) <- recvBufMsg s [(ptr, groBufferSize)] 64 mempty
+        siz <- segmentSize cmsgs
+        -- Copied out at their own size: the buffer is used again.  Larger
+        -- than we allow the peer to send, dropped: copies stay small
+        -- enough to be allocated without the RTS's global lock.
+        let bss =
+                [ BS.copy x
+                | x <- segments siz $ fromForeignPtr fptr 0 len
+                , BS.length x <= maximumUdpPayloadSize
+                ]
+        foldr seq () bss `seq` return (bss, sa)
+  where
+    -- The size of the datagrams put together, if they were.
+    segmentSize cmsgs = case lookupCmsg (CmsgId solUDP udpGRO) cmsgs of
+        Just (Cmsg _ dat)
+            | BS.length dat >= 4 -> do
+                let (fp, _) = toForeignPtr0 dat
+                n <- withForeignPtr fp $ \p -> peek (castPtr p) :: IO Int32
+                return $ fromIntegral n
+        _ -> return 0
+    segments siz bs
+        | siz <= 0 || BS.length bs <= siz = [bs]
+        | otherwise = let (x, rest) = BS.splitAt siz bs in x : segments siz rest
+
+-- | What GRO puts together at most: a UDP datagram's worth.
+groBufferSize :: Int
+groBufferSize = 65535

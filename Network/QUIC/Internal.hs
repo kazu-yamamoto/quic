@@ -18,6 +18,8 @@ module Network.QUIC.Internal (
     module Network.QUIC.Socket,
     sendOutput,
     adjustForRetransmit,
+    StreamFrames (..),
+    takeStreamFrames,
     processFrame,
     processReceivedPacket,
     processReceivedPacketHandshake,
@@ -64,6 +66,7 @@ import Network.QUIC.Receiver (
  )
 import Network.QUIC.Recovery
 import Network.QUIC.Sender (adjustForRetransmit, sendOutput)
+import Network.QUIC.Sender.Stream (StreamFrames (..), takeStreamFrames)
 import Network.QUIC.Server.Reader (
     Admission (..),
     AddrKey (..),

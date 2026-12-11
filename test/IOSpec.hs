@@ -731,6 +731,23 @@ spec = do
     describe "packing" $ do
         it "fits the frames of many streams with tiny writes into a packet" $ do
             withPipe (DropClientPacket []) $ testTinyWrites cc sc waitS
+        -- 1024-octet writes, as a file server makes, used to go one to a
+        -- packet, the rest of which was padding: a third of what was sent.
+        it "fills a packet with writes that do not fit it evenly" $ do
+            (conn, _) <- makeConnections sc Version1
+            s <- createStream conn 0
+            forM_ [0 .. 9] $ \i ->
+                putSendStreamQ conn $
+                    TxStreamData s (i * 1024) [BS.replicate 1024 97] 1024 False
+            let budget = 1200
+            Just sf <- takeStreamFrames conn budget
+            case sfFrames sf of
+                [StreamF 0 0 dats False] ->
+                    sum (map BS.length dats) `shouldBe` budget - 19
+                frames -> expectationFailure $ show frames
+            -- The rest of the entry split stays first in the queue.
+            Just (TxStreamData _ off _ len _) <- tryPeekSendStreamQ conn
+            (off, len) `shouldBe` (fromIntegral (budget - 19), 2 * 1024 - (budget - 19))
     describe "abortConnection" $ do
         it "can abort connection" $ do
             withPipe (Randomly 20) $ testAbort cc sc waitS

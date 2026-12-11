@@ -1,3 +1,4 @@
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TupleSections #-}
@@ -30,6 +31,8 @@ module Network.QUIC.Connection.Misc (
     delayedAck,
     resetDealyedAck,
     setMaxPacketSize,
+    setupGSO,
+    disableGSO,
     forkManaged,
     waitManaged,
     killReaders,
@@ -65,6 +68,7 @@ import Control.Concurrent.STM (
     writeTVar,
  )
 import qualified Control.Exception as E
+import Foreign.Marshal.Alloc (free, mallocBytes)
 import qualified Control.Monad.STM as STM
 import Network.Socket (SockAddr, Socket, unsafeClose)
 import qualified System.ThreadManager as T
@@ -77,6 +81,7 @@ import Network.QUIC.Connector
 import Network.QUIC.Imports
 import Network.QUIC.Parameters
 import Network.QUIC.Recovery (getPTO)
+import Network.QUIC.Socket (udpGSO)
 import Network.QUIC.Stream (streamId, tableStreams)
 import Network.QUIC.Types
 
@@ -235,26 +240,44 @@ resumptionToParameters ResumptionInfo{..} params =
 
 delayedAck :: Connection -> IO ()
 delayedAck conn@Connection{..} = do
-    (oldcnt, send_) <- atomicModifyIORef' delayedAckCount check
-    when (oldcnt == 0) $ do
-        new <- cfire conn (Microseconds 20000) sendAck
-        join $ atomicModifyIORef' delayedAckCancel (new,)
-    when send_ $ do
-        let new = return ()
-        join $ atomicModifyIORef' delayedAckCancel (new,)
-        sendAck
+    todo <- atomicModifyIORef' delayedAckState $ \(DelayedAck n armed) ->
+        if
+            | n >= 1 -> (DelayedAck 0 armed, sendAck)
+            | armed -> (DelayedAck 1 True, return ())
+            | otherwise -> (DelayedAck 1 True, fire conn (Microseconds 20000) expire)
+    todo
   where
     sendAck = putOutput conn $ OutControl RTT1Level []
-    check 1 = (0, (1, True))
-    check n = (n + 1, (n, False))
+    -- A running timer is kept, not cancelled: it was set before any
+    -- packet now waiting arrived, so none waits longer than 20 ms.
+    expire = do
+        pending <- atomicModifyIORef' delayedAckState $ \(DelayedAck n _) ->
+            (DelayedAck 0 False, n > 0)
+        when pending sendAck
 
 resetDealyedAck :: Connection -> IO ()
-resetDealyedAck Connection{..} = do
-    writeIORef delayedAckCount 0
-    let new = return ()
-    join $ atomicModifyIORef' delayedAckCancel (new,)
+resetDealyedAck Connection{..} =
+    atomicModifyIORef'' delayedAckState $ \(DelayedAck _ armed) -> DelayedAck 0 armed
 
 ----------------------------------------------------------------
+
+-- | Sending with UDP GSO, where the platform has it and it is wanted, to
+--   the socket and the address the action gives at the time.  Its buffer
+--   is freed with the connection.
+setupGSO :: Connection -> Bool -> IO (Socket, SockAddr) -> IO ()
+setupGSO conn use target = case udpGSO of
+    Just gso | use -> do
+        buf <- mallocBytes gsoBufferSize
+        addResource conn $ free buf
+        let send b len seg = do
+                (s, sa) <- target
+                gso s sa b len seg
+        writeIORef (connGSO conn) $ Just $ GSO send $ SizedBuffer buf gsoBufferSize
+    _ -> return ()
+
+-- | No more GSO: the kernel has refused it.
+disableGSO :: Connection -> IO ()
+disableGSO conn = writeIORef (connGSO conn) Nothing
 
 setMaxPacketSize :: Connection -> Int -> IO ()
 setMaxPacketSize Connection{..} n = writeIORef (maxPacketSize connState) n
@@ -483,7 +506,8 @@ concurrentlyApp conn giveUp protocol app =
         ap' <- T.forkManagedResult mgr "QUIC protocol" protocol
         aa <- T.forkManagedResult mgr "QUIC application" app
         r <-
-            atomically $ (Left <$> T.waitManagedSTM ap') `orElse` (Right <$> T.waitManagedSTM aa)
+            atomically $
+                (Left <$> T.waitManagedSTM ap') `orElse` (Right <$> T.waitManagedSTM aa)
         case r of
             -- The watcher of the give-up has returned with the protocol
             -- threads, and a client could no longer give up on its action.

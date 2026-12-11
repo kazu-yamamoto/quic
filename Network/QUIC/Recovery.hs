@@ -1,6 +1,7 @@
 module Network.QUIC.Recovery (
     -- Interface
     checkWindowOpenSTM,
+    windowRoomSTM,
     isEmptyPingSTM,
     takePingSTM,
     sendPing,

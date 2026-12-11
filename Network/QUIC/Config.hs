@@ -178,6 +178,13 @@ data ClientConfig = ClientConfig
     -- Default: 'Nothing'
     --
     -- @since 0.4.0
+    , ccUseGSO :: Bool
+    -- ^ If 'True', UDP GSO and GRO are used where the platform has them
+    -- (Linux).  For finding out whether they are behind a problem.
+    --
+    -- Default: 'True'
+    --
+    -- @since 0.4.0
     }
 
 -- | The default value for client configuration.
@@ -211,6 +218,7 @@ defaultClientConfig =
         , ccServerNameOverride = Nothing
         , ccUseServerNameIndication = True
         , ccSocket = Nothing
+        , ccUseGSO = True
         }
 
 ----------------------------------------------------------------
@@ -302,6 +310,13 @@ data ServerConfig = ServerConfig
     -- a datagram and end, the connections are told the server is going, and
     -- 'Network.QUIC.Server.run' returns.  With 'scShutdownGrace', the connections are given
     -- that long first.  The default does nothing with it.
+    , scUseGSO :: Bool
+    -- ^ If 'True', UDP GSO and GRO are used where the platform has them
+    -- (Linux).  For finding out whether they are behind a problem.
+    --
+    -- Default: 'True'
+    --
+    -- @since 0.4.0
     }
 
 -- | The default value for server configuration.
@@ -334,4 +349,5 @@ defaultServerConfig =
         , scCloseReason = (ApplicationProtocolError 0, "server is closing")
         , scShutdownGrace = 5000000
         , scInstallShutdownHandler = \_ -> return ()
+        , scUseGSO = True
         }

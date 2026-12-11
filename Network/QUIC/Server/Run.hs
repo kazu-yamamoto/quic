@@ -401,6 +401,10 @@ createServerConnection conf@ServerConfig{..} dispatch Accept{..} = do
                 recv
                 (genStatelessReset dispatch)
         flip E.onException (setDead conn >> freeResources conn) $ do
+            setupGSO conn scUseGSO $ do
+                PeerInfo pinfo _ <- readIORef piref
+                sock <- maybe (fst <$> readIORef sref) return $ pathSocket pinfo
+                return (sock, peerSockAddr pinfo)
             let cid = fromMaybe ocid $ retrySrcCID accMyAuthCIDs
                 ver = chosenVersion accVersionInfo
             initializeCoder conn InitialLevel $ initialSecrets ver cid

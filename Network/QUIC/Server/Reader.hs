@@ -73,6 +73,7 @@ import Network.QUIC.Imports
 import Network.QUIC.Logger
 import Network.QUIC.Packet
 import Network.QUIC.Parameters
+import Network.QUIC.Socket (enableGRO, recvDatagramsWith)
 import Network.QUIC.Types
 
 ----------------------------------------------------------------
@@ -395,50 +396,53 @@ dispatcher
     -> IO ()
 dispatcher d conf stvar forkConnection mysock = do
     labelMe "QUIC dispatcher"
-    handleLogUnit logAction loop
+    gro <- if scUseGSO conf then enableGRO mysock else return Nothing
+    handleLogUnit logAction $ loop gro
   where
     -- The receive and the stop variable are waited for at once, so stopping
     -- the dispatcher needs nothing put into the socket and nothing thrown
     -- into this thread: 'recvFromWith' gives up on the receive itself.  It
     -- used to be woken with an empty datagram to its own address, which was
     -- the only way that held on Windows.
-    loop = do
-        er <- safeRecv $ NSB.recvFromWith mysock 2048 stopped
+    loop gro = do
+        er <- safeRecv $ recvDatagramsWith gro mysock stopped
         case er of
             Left () -> return ()
-            Right (bs, peersa) -> do
-                now <- getTimeMicrosecond
-                let send' b = void $ NSB.sendTo mysock b peersa
-                    -- cf: greaseQuicBit $ getMyParameters conn
-                    quicBit = greaseQuicBit $ scParameters conf
-                let bytes = BS.length bs
-                    switch = dispatch d conf forkConnection logAction mysock peersa send' bytes now
-                -- One datagram's failure is one datagram's problem.
-                --
-                -- Letting it out of the loop ends the dispatcher, and nothing
-                -- restarts it.  The socket stays bound, because 'run' holds it
-                -- for as long as the server lives, so the server goes on
-                -- looking like a server and answers nothing for the rest of
-                -- its life -- with the handler above logging it to a logger
-                -- that discards what it is given.  Whatever a peer could find
-                -- that raises in here would be one datagram against the whole
-                -- server, from any address, before any handshake.
-                handleLogUnit logAction $ case decodeLongHeaderInvariants bs of
-                    -- RFC 9000 Sec 6.1: a version we do not know, in a
-                    -- datagram large enough to start a connection with.
-                    Just (peerVer, dCID, sCID)
-                        | peerVer /= Negotiation && peerVer `notElem` scVersions conf ->
-                            when (bytes >= defaultQUICPacketSize) $ do
-                                let offerVersions
-                                        | peerVer == GreasingVersion = GreasingVersion2 : scVersions conf
-                                        | otherwise = GreasingVersion : scVersions conf
-                                encodeVersionNegotiationPacket
-                                    (VersionNegotiationPacket sCID dCID offerVersions)
-                                    >>= send'
-                    _ -> do
-                        cpckts <- decodeCryptPackets bs (not quicBit)
-                        mapM_ switch cpckts
-                loop
+            Right (bss, peersa) -> do
+                mapM_ (datagram peersa) bss
+                loop gro
+    datagram peersa bs = do
+        now <- getTimeMicrosecond
+        let send' b = void $ NSB.sendTo mysock b peersa
+            -- cf: greaseQuicBit $ getMyParameters conn
+            quicBit = greaseQuicBit $ scParameters conf
+        let bytes = BS.length bs
+            switch = dispatch d conf forkConnection logAction mysock peersa send' bytes now
+        -- One datagram's failure is one datagram's problem.
+        --
+        -- Letting it out of the loop ends the dispatcher, and nothing
+        -- restarts it.  The socket stays bound, because 'run' holds it
+        -- for as long as the server lives, so the server goes on
+        -- looking like a server and answers nothing for the rest of
+        -- its life -- with the handler above logging it to a logger
+        -- that discards what it is given.  Whatever a peer could find
+        -- that raises in here would be one datagram against the whole
+        -- server, from any address, before any handshake.
+        handleLogUnit logAction $ case decodeLongHeaderInvariants bs of
+            -- RFC 9000 Sec 6.1: a version we do not know, in a
+            -- datagram large enough to start a connection with.
+            Just (peerVer, dCID, sCID)
+                | peerVer /= Negotiation && peerVer `notElem` scVersions conf ->
+                    when (bytes >= defaultQUICPacketSize) $ do
+                        let offerVersions
+                                | peerVer == GreasingVersion = GreasingVersion2 : scVersions conf
+                                | otherwise = GreasingVersion : scVersions conf
+                        encodeVersionNegotiationPacket
+                            (VersionNegotiationPacket sCID dCID offerVersions)
+                            >>= send'
+            _ -> do
+                cpckts <- decodeCryptPackets bs (not quicBit)
+                mapM_ switch cpckts
 
     stopped = do
         st <- readTVar stvar

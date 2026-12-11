@@ -98,6 +98,7 @@ library
         Network.QUIC.Recovery.Types
         Network.QUIC.Recovery.Utils
         Network.QUIC.Sender
+        Network.QUIC.Sender.Stream
         Network.QUIC.Server.Reader
         Network.QUIC.Server.Run
         Network.QUIC.Socket

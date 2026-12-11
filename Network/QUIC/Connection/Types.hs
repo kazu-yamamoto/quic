@@ -238,9 +238,28 @@ newOpenedStreams conc = OpenedStreams (currentStream conc) IntSet.empty
 ----------------------------------------------------------------
 
 type Send = Buffer -> Int -> IO ()
+
+-- | Sending a buffer as datagrams of the given size (UDP GSO): the
+--   buffer, its length and the size.  The last datagram may be shorter.
+type SendGSO = Buffer -> Int -> Int -> IO ()
+
+-- | UDP GSO in use: how to send, and the buffer it sends from.
+data GSO = GSO SendGSO SizedBuffer
+
+-- | How large a buffer GSO sends at most, and in how many datagrams
+--   (Linux's UDP_MAX_SEGMENTS).
+gsoBufferSize, gsoMaxSegments :: Int
+gsoBufferSize = 65000
+gsoMaxSegments = 64
+
 type Recv = STM ReceivedPacket
 
 -- For migration, two SockAddr for the peer are contained.
+
+-- | Ack-eliciting packets not acknowledged yet, and whether a timer to
+--   acknowledge them is running.
+data DelayedAck = DelayedAck Int Bool
+
 data PeerInfo = PeerInfo
     { currPathInfo :: PathInfo
     , prevPathInfo :: Maybe PathInfo
@@ -286,6 +305,8 @@ data Connection = Connection
     , connQLog          :: QLogger
     , connHooks         :: Hooks
     , connSend          :: ~Send -- ~ for testing
+    , connGSO           :: IORef (Maybe GSO)
+    -- ^ Where the platform has it, and until it fails
     , connRecv          :: ~Recv -- ~ for testing
     -- Manage
     , connRecvQ         :: RecvQ
@@ -322,8 +343,7 @@ data Connection = Connection
     , queuedControls    :: TVar Int
     -- ^ Control frames in 'outputQ' which the sender has not taken yet.
     , shared            :: Shared
-    , delayedAckCount   :: IORef Int
-    , delayedAckCancel  :: IORef (IO ())
+    , delayedAckState   :: IORef DelayedAck
     , -- State
       peerPacketNumber  :: Array EncryptionLevel (IORef PacketNumber)
     -- ^ The largest the peer has sent, by level.  0-RTT and 1-RTT share
@@ -468,8 +488,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     pathResponseRate  <- newRate
     queuedControls    <- newTVarIO 0
     shared            <- newShared
-    delayedAckCount   <- newIORef 0
-    delayedAckCancel  <- newIORef (return ())
+    delayedAckState   <- newIORef $ DelayedAck 0 False
     -- State
     peerPacketNumber  <- newPerSpace 0
     peerReceived      <- newPerSpace IntSet.empty
@@ -513,6 +532,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     encodeBuf         <- mallocBytes bufsiz -- used sender or closere
     encryptBuf        <- mallocBytes bufsiz
     let encryptRes = SizedBuffer encryptBuf bufsiz -- used sender
+    connGSO           <- newIORef Nothing
     decryptBuf        <- mallocBytes bufsiz -- used receiver
     connResources     <- newIORef (free encodeBuf >> free encryptBuf >> free decryptBuf)
     connCloseSent     <- newIORef False
