@@ -52,17 +52,16 @@ serverH3 conn =
                         else T.forkManaged others "stream" $ quietOnClose $ consume conn s
                 T.waitUntilAllGone reqs
 
+-- | Sending the octets asked for on each stream.  The client closes the
+--   connection: closing it here could lose data not yet acknowledged.
 serverPF :: Connection -> IO ()
 serverPF conn =
-    connDebugLog conn "Connection terminated" `onE` do
-        es <- acceptStreamWith conn $ waitServerStoppingSTM conn
-        case es of
-            Left () -> return ()
-            Right s -> when (isClientInitiatedBidirectional $ streamId s) $ do
-                bs <- recvStream s 8
-                n <- withReadBuffer bs read64
-                loop s n
-                closeStream s
+    connDebugLog conn "Connection terminated" `onE` accepting conn (\s ->
+        when (isClientInitiatedBidirectional $ streamId s) $ do
+            bs <- recvStream s 8
+            n <- withReadBuffer bs read64
+            loop s n
+            closeStream s)
   where
     bs1024 = BS.replicate 1024 65
     loop _ 0 = return ()
