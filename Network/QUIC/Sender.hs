@@ -660,7 +660,7 @@ sendStreams conn = do
 --   asks.
 sendStreamsGSO :: Connection -> GSO -> Int -> Int -> IO ()
 sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) maxSiz k = do
-    (spkts, finished, bytes, rest) <- fill 0 [] [] 0
+    (spkts, finished, bytes, rest) <- fill 0 id [] 0
     unless (null spkts) $ do
         pathInfo <- getPathInfo conn
         r <- E.try $ gso buf0 bytes maxSiz
@@ -684,12 +684,12 @@ sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) maxSiz k = do
   where
     -- The packets in the buffer, the streams whose FIN they carry, the
     -- octets they take, and packets to send on their own after them.
-    fill i acc fins off
-        | i >= k = return (reverse acc, fins, off, [])
+    fill i build fins off
+        | i >= k = stop
         | otherwise = do
             msf <- takeStreamFrames conn (streamBudget maxSiz)
             case msf of
-                Nothing -> return (reverse acc, fins, off, [])
+                Nothing -> stop
                 Just sf -> do
                     xs <- streamPackets conn RTT1Level sf
                     case xs of
@@ -698,14 +698,16 @@ sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) maxSiz k = do
                             (bytes, padlen) <-
                                 encodePlainPacket conn buf (spPlainPacket spkt) (Just maxSiz)
                             let fins' = sfFinished sf ++ fins
-                                acc' = fixSentPacket spkt bytes padlen : acc
+                                build' = build . (fixSentPacket spkt bytes padlen :)
                             if
                                 -- No key any more: nothing to send.
-                                | bytes <= 0 -> return (reverse acc, fins', off, [])
-                                | bytes == maxSiz -> fill (i + 1) acc' fins' (off + bytes)
+                                | bytes <= 0 -> return (build [], fins', off, [])
+                                | bytes == maxSiz -> fill (i + 1) build' fins' (off + bytes)
                                 -- Short: it can only be the last.
-                                | otherwise -> return (reverse acc', fins', off + bytes, [])
-                        spkts -> return (reverse acc, sfFinished sf ++ fins, off, spkts)
+                                | otherwise -> return (build' [], fins', off + bytes, [])
+                        spkts -> return (build [], sfFinished sf ++ fins, off, spkts)
+      where
+        stop = return (build [], fins, off, [])
 
 ----------------------------------------------------------------
 

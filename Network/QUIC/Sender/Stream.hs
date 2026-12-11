@@ -40,45 +40,57 @@ streamFrameMaxOverhead =
 --   the same stream.  An entry too large for the room left is split, and
 --   the rest put back in its place, unless the room is too small to bother.
 takeStreamFrames :: Connection -> Int -> IO (Maybe StreamFrames)
-takeStreamFrames conn budget = go [] [] 0
+takeStreamFrames conn budget = go id Nothing [] 0
   where
-    -- The frames so far, the latest first, the streams whose FIN is among
+    -- The frames done, the one being filled, the streams whose FIN is among
     -- them, and the octets they take.
-    go :: [Piece] -> [Stream] -> Int -> IO (Maybe StreamFrames)
-    go pieces fins total = do
-        mx <- if null pieces then peekLive else peekMore
+    go
+        :: ([Piece] -> [Piece])
+        -> Maybe Piece
+        -> [Stream]
+        -> Int
+        -> IO (Maybe StreamFrames)
+    go done mcur fins total = do
+        mx <- if isNothing mcur then peekLive else peekMore
         case mx of
-            Nothing -> return $ result pieces fins
+            Nothing -> return $ result done mcur fins
             Just (TxStreamData s off dats len fin) -> do
-                let merged = case pieces of
-                        Piece s0 off0 dats0 _ : _ ->
+                let merged = case mcur of
+                        Just (Piece s0 off0 dats0 _) ->
                             streamId s0 == streamId s
                                 && off0 + fromIntegral (totalLen dats0) == off
-                        [] -> False
+                        Nothing -> False
                     overhead = if merged then 0 else streamFrameMaxOverhead
                     room = budget - total - overhead
+                    -- Where what is taken of this entry goes.
+                    add dats' fin' = case mcur of
+                        Just (Piece s0 off0 dats0 _)
+                            | merged -> (done, Piece s0 off0 (dats0 ++ dats') fin')
+                        Just cur -> (done . (cur :), Piece s off dats' fin')
+                        Nothing -> (done, Piece s off dats' fin')
                 if
                     | len <= room -> do
                         _ <- takeSendStreamQ conn -- cf peekMore
                         fin' <- packFin conn s fin -- must be after takeSendStreamQ
                         let fins' = if fin' then s : fins else fins
-                        go (add merged (Piece s off dats fin') pieces) fins' (total + overhead + len)
-                    | room >= minPiece || null pieces && room > 0 -> do
+                            (done', cur) = add dats fin'
+                        go done' (Just cur) fins' (total + overhead + len)
+                    | room >= minPiece || isNothing mcur && room > 0 -> do
                         let (dats1, dats2) = splitData room dats
+                            (done', cur) = add dats1 False
                         replaceSendStreamQ conn $
                             TxStreamData s (off + fromIntegral room) dats2 (len - room) fin
-                        return $ result (add merged (Piece s off dats1 False) pieces) fins
-                    | otherwise -> return $ result pieces fins
-    add True (Piece _ _ dats fin) (Piece s off dats0 _ : ps) = Piece s off (dats0 ++ dats) fin : ps
-    add _ p ps = p : ps
-    result [] _ = Nothing
-    result pieces fins =
-        Just $
-            StreamFrames
-                { sfFrames = reverse [StreamF (streamId s) off dats fin | Piece s off dats fin <- pieces]
-                , sfFinished = fins
-                , sfCarried = [s | Piece s _ _ _ <- pieces]
-                }
+                        return $ result done' (Just cur) fins
+                    | otherwise -> return $ result done mcur fins
+    result _ Nothing _ = Nothing
+    result done (Just cur) fins =
+        let pieces = done [cur]
+         in Just $
+                StreamFrames
+                    { sfFrames = [StreamF (streamId s) off dats fin | Piece s off dats fin <- pieces]
+                    , sfFinished = fins
+                    , sfCarried = [s | Piece s _ _ _ <- pieces]
+                    }
     -- Giving the application a moment, so that what it is about to queue
     -- goes out in the same packet.
     peekMore = do
