@@ -39,6 +39,8 @@ import Data.IP (IP, toSockAddr)
 import qualified Data.List.NonEmpty as NE
 import Network.Socket
 
+import Network.QUIC.Types.Constants (maximumUdpPayloadSize)
+
 -- | A new socket for the peer, connected to it if asked.  It is closed
 --   here if the connect fails, since nothing else holds it yet.
 natRebinding :: Bool -> SockAddr -> IO Socket
@@ -169,14 +171,19 @@ enableGRO _ = return Nothing
 recvDatagramsWith
     :: Maybe GROBuffer -> Socket -> STM a -> IO (Either a ([ByteString], SockAddr))
 recvDatagramsWith Nothing s giveUp =
-    fmap (\(bs, sa) -> ([bs], sa)) <$> NSB.recvFromWith s 2048 giveUp
+    fmap (\(bs, sa) -> ([bs], sa)) <$> NSB.recvFromWith s maximumUdpPayloadSize giveUp
 recvDatagramsWith (Just (GROBuffer fptr)) s giveUp =
     withReadable s giveUp $ withForeignPtr fptr $ \ptr -> do
         (sa, len, cmsgs, _) <- recvBufMsg s [(ptr, groBufferSize)] 64 mempty
         siz <- segmentSize cmsgs
-        -- Copied out at their own size: the buffer is used again, and a
-        -- datagram received alone does not take all of it.
-        let bss = map BS.copy $ segments siz $ fromForeignPtr fptr 0 len
+        -- Copied out at their own size: the buffer is used again.  Larger
+        -- than we allow the peer to send, dropped: copies stay small
+        -- enough to be allocated without the RTS's global lock.
+        let bss =
+                [ BS.copy x
+                | x <- segments siz $ fromForeignPtr fptr 0 len
+                , BS.length x <= maximumUdpPayloadSize
+                ]
         foldr seq () bss `seq` return (bss, sa)
   where
     -- The size of the datagrams put together, if they were.
