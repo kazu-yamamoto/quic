@@ -185,12 +185,15 @@ genNiteCoder cli ver cipher (ClientTrafficSecret c, ServerTrafficSecret s) = do
     -- key rather than once for every packet, and the header protection mask
     -- comes back from the same call as the ciphertext.  ChaCha20-Poly1305
     -- has no equivalent there and takes the path below.
-    mgcm <- makeGcmEncrypt cipher txPayloadKey txPayloadIV txHeaderKey
-    (enc, set, wmask) <- case mgcm of
-        Just gcm -> return gcm
-        Nothing -> do
+    mgcm <- newGcmMask cipher txHeaderKey
+    menc <- case mgcm of
+        Just (gm, _, _) -> makeGcmEncrypt cipher gm txPayloadKey txPayloadIV
+        Nothing -> return Nothing
+    (enc, set, wmask, mgm) <- case (mgcm, menc) of
+        (Just (gm, s', w'), Just e) -> return (e, s', w', Just gm)
+        _ -> do
             (s', w') <- makeNiteProtector cipher txHeaderKey
-            return (makeNiteEncrypt cipher txPayloadKey txPayloadIV, s', w')
+            return (makeNiteEncrypt cipher txPayloadKey txPayloadIV, s', w', Nothing)
     let dec = case makeGcmDecrypt cipher rxPayloadKey rxPayloadIV of
             Just d -> d
             Nothing -> makeNiteDecrypt cipher rxPayloadKey rxPayloadIV
@@ -198,6 +201,7 @@ genNiteCoder cli ver cipher (ClientTrafficSecret c, ServerTrafficSecret s) = do
             Coder
                 { encrypt = enc
                 , decrypt = dec
+                , gcmMask = mgm
                 }
     let protector =
             Protector
@@ -223,13 +227,20 @@ genNiteCoder cli ver cipher (ClientTrafficSecret c, ServerTrafficSecret s) = do
 
 genNiteCoder1RTT
     :: Bool -> Version -> Cipher -> TrafficSecrets a -> Coder -> IO Coder
-genNiteCoder1RTT cli ver cipher (ClientTrafficSecret c, ServerTrafficSecret s) _oldcoder = do
-    let enc = makeNiteEncrypt cipher txPayloadKey txPayloadIV
-        dec = makeNiteDecrypt cipher rxPayloadKey rxPayloadIV
+genNiteCoder1RTT cli ver cipher (ClientTrafficSecret c, ServerTrafficSecret s) oldcoder = do
+    -- The protector is kept, so with AES-GCM the new key must write the
+    -- mask where it reads.
+    enc <- case gcmMask oldcoder of
+        Just gm -> fromMaybe failed <$> makeGcmEncrypt cipher gm txPayloadKey txPayloadIV
+        Nothing -> return $ makeNiteEncrypt cipher txPayloadKey txPayloadIV
+    let dec = case makeGcmDecrypt cipher rxPayloadKey rxPayloadIV of
+            Just d -> d
+            Nothing -> makeNiteDecrypt cipher rxPayloadKey rxPayloadIV
     let coder =
             Coder
                 { encrypt = enc
                 , decrypt = dec
+                , gcmMask = gcmMask oldcoder
                 }
     return coder
   where
@@ -243,6 +254,8 @@ genNiteCoder1RTT cli ver cipher (ClientTrafficSecret c, ServerTrafficSecret s) _
     txPayloadIV = initialVector ver cipher txSecret
     rxPayloadKey = aeadKey ver cipher rxSecret
     rxPayloadIV = initialVector ver cipher rxSecret
+    -- Not reached: the cipher and the key length were good for generation 0.
+    failed _ _ _ _ = return (-1)
 
 getCoder :: Connection -> EncryptionLevel -> Bool -> IO Coder
 getCoder conn RTT1Level k = coder1RTT <$> readArray (coders1RTT conn) k
