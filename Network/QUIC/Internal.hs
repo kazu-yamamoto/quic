@@ -68,19 +68,19 @@ import Network.QUIC.Recovery
 import Network.QUIC.Sender (adjustForRetransmit, sendOutput)
 import Network.QUIC.Sender.Stream (StreamFrames (..), takeStreamFrames)
 import Network.QUIC.Server.Reader (
-    Admission (..),
     AddrKey (..),
+    Admission (..),
     Handshakes (..),
     addrKey,
     admitHandshakeWith,
     clearDispatch,
     deleteRecvQDict,
     forkCloserOn,
-    noHandshakes,
-    releaseHandshakeWith,
     lookupInsertRecvQDict,
     newDispatch,
     newRecvQDict,
+    noHandshakes,
+    releaseHandshakeWith,
     waitClosers,
  )
 import Network.QUIC.Socket

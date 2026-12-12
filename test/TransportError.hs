@@ -46,9 +46,10 @@ transportErrorSpec cc0 ms = do
                 let cc = addHook cc0 $ setOnPlainCreated largeOffset
                 runCnoOp cc ms `shouldThrow` transportErrorsIn [FlowControlError]
         it
-            "MUST send STREAM_LIMIT_ERROR if a stream ID exceeds the limit [Transport 4.6]" $ \_ -> do
-            let cc = addHook cc0 $ setOnPlainCreated largeStreamId
-            runCnoOp cc ms `shouldThrow` transportErrorsIn [StreamLimitError]
+            "MUST send STREAM_LIMIT_ERROR if a stream ID exceeds the limit [Transport 4.6]"
+            $ \_ -> do
+                let cc = addHook cc0 $ setOnPlainCreated largeStreamId
+                runCnoOp cc ms `shouldThrow` transportErrorsIn [StreamLimitError]
         it
             "MUST send TRANSPORT_PARAMETER_ERROR if initial_source_connection_id is missing [Transport 7.3]"
             $ \_ -> do

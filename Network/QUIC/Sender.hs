@@ -712,7 +712,8 @@ sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) maxSiz k = do
 
 -- | The packets of the STREAM frames taken, each knowing the streams it
 --   carries data of, so that none is sent again once they are reset.
-streamPackets :: Connection -> EncryptionLevel -> StreamFrames -> IO [SentPacket]
+streamPackets
+    :: Connection -> EncryptionLevel -> StreamFrames -> IO [SentPacket]
 streamPackets conn lvl StreamFrames{..} =
     withStreamResets (streamResets sfCarried) <$> construct conn lvl sfFrames False
 

@@ -84,7 +84,9 @@ runAll ios = T.withThreadManager 1000000 $ \mgr -> do
     ms <- mapM (T.forkManagedResult mgr "client") ios
     let failed m = T.waitManagedSTM m >>= either return (const retry)
         anyFailed = foldr (orElse . failed) retry ms
-    r <- atomically $ (Just <$> anyFailed) `orElse` (Nothing <$ mapM_ T.waitManagedSTM ms)
+    r <-
+        atomically $
+            (Just <$> anyFailed) `orElse` (Nothing <$ mapM_ T.waitManagedSTM ms)
     case r of
         Nothing -> return ()
         Just e -> E.throwIO e

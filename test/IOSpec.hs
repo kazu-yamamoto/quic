@@ -334,17 +334,18 @@ spec = do
                         { scHooks =
                             (scHooks scs)
                                 { onServerReady = putMVar ready ()
-                                -- Slow, for a closer still at it when the
-                                -- connection's own thread has ended.
-                                , onCloseCompleted = threadDelay 2000000 >> writeIORef closed True
+                                , -- Slow, for a closer still at it when the
+                                  -- connection's own thread has ended.
+                                  onCloseCompleted = threadDelay 2000000 >> writeIORef closed True
                                 }
                         }
                 server conn = waitEstablished conn >> stop conn >> threadDelay 3000000
                 client = do
                     takeMVar ready
-                    void $ E.try @E.SomeException $
-                        C.run testClientConfig $ \conn ->
-                            waitEstablished conn >> threadDelay 3000000
+                    void $
+                        E.try @E.SomeException $
+                            C.run testClientConfig $ \conn ->
+                                waitEstablished conn >> threadDelay 3000000
             -- Read as soon as 'run' returns: the client's own ending, when
             -- it is killed, takes long enough to hide a closer still at it.
             r <- E.bracket (forkIO client) killThread $ \_ ->
@@ -605,7 +606,8 @@ spec = do
                         `E.catch` \(e :: E.SomeAsyncException) ->
                             putMVar cancelled () >> E.throwIO e
                 failing = E.throwIO $ userError "failed"
-            r <- E.try @E.IOException $ runProtocolThreadsWith (return Nothing) [stuck, failing]
+            r <-
+                E.try @E.IOException $ runProtocolThreadsWith (return Nothing) [stuck, failing]
             either (const True) (const False) r `shouldBe` True
             tryTakeMVar cancelled `shouldReturn` Just ()
     describe "the idle timeout" $ do
@@ -625,7 +627,8 @@ spec = do
                 testIdleRestart cc sc waitS silence
     describe "a client cancelled from outside" $
         it "tells the server it is closing" $
-            withPipe (DropClientPacket []) $ testCancelledClient cc sc waitS
+            withPipe (DropClientPacket []) $
+                testCancelledClient cc sc waitS
     describe "waitClosers" $ do
         it "waits for a closer until its PTO-based deadline" $
             testWaitClosers (Microseconds 4000000) 3500000 (Just True)
@@ -633,7 +636,8 @@ spec = do
             testWaitClosers (Microseconds 3500000) 10000000 (Just False)
     describe "a client's own protocol error" $
         it "is told to the server before the application unwinds" $
-            withPipe (DropClientPacket []) $ testClientErrorAtOnce cc sc waitS
+            withPipe (DropClientPacket []) $
+                testClientErrorAtOnce cc sc waitS
     describe "runWith after the client is done" $
         it "gives up sending what is left to a silent peer" $ do
             silence <- newEmptyMVar
@@ -712,7 +716,8 @@ spec = do
             withPipe (DropClientPacket []) $ testServerThrows cc sc waitS
         it "says why the peer ended the connection, not what the application made of it" $ do
             withPipe (DropClientPacket []) $ testPeerReasonWins cc sc waitS
-        it "closes a normal end with the application's code, a normal end to a peer told of it" $ do
+        it
+            "closes a normal end with the application's code, a normal end to a peer told of it" $ do
             withPipe (DropClientPacket []) $ testNormalClose cc sc waitS True
             withPipe (DropClientPacket []) $ testNormalClose cc sc waitS False
         it "wakes a thread waiting on a connection taken down from outside" $ do

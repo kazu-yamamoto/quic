@@ -1,11 +1,11 @@
 module Network.QUIC.Info where
 
-import Data.Int (Int64)
 import Data.ByteString ()
+import Data.Int (Int64)
 import Network.QUIC.Connection
+import qualified Network.QUIC.Parameters as P
 import Network.QUIC.Types
 import Network.QUIC.Types.Info
-import qualified Network.QUIC.Parameters as P
 import qualified Network.Socket as NS
 
 ----------------------------------------------------------------

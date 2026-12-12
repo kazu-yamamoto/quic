@@ -4,8 +4,8 @@
 module HandshakeSpec where
 
 import Control.Concurrent
-import Control.Concurrent.STM (check, readTVar, registerDelay)
 import Control.Concurrent.Async (wait, withAsync)
+import Control.Concurrent.STM (check, readTVar, registerDelay)
 import qualified Control.Exception as E
 import Control.Monad
 import qualified Data.ByteString as BS
@@ -132,7 +132,14 @@ spec = do
         it "answers PATH_CHALLENGE in 0-RTT [Transport 12.4]" $ do
             let sc = sc0{scUse0RTT = True}
                 through res = return res
-            testHandshake2With' through challengeIn0RTT testClientConfig sc waitS (FullHandshake, RTT0) True
+            testHandshake2With'
+                through
+                challengeIn0RTT
+                testClientConfig
+                sc
+                waitS
+                (FullHandshake, RTT0)
+                True
         it "can do 0-RTT with ResumptionInfo encoded and decoded" $ do
             let cc = testClientConfig
                 sc = sc0{scUse0RTT = True}
@@ -150,7 +157,10 @@ spec = do
                 sc = sc0{scUse0RTT = True}
                 through res = do
                     let longSNI (sid, sd) = (sid, sd{TLS.sessionClientSNI = Just $ replicate 70000 'a'})
-                        res' = res{resumptionSession = map longSNI (resumptionSession res) ++ resumptionSession res}
+                        res' =
+                            res
+                                { resumptionSession = map longSNI (resumptionSession res) ++ resumptionSession res
+                                }
                     decodeResumptionInfo (encodeResumptionInfo res') `shouldBe` Just res
                     return res
             testHandshake2With through cc sc waitS (FullHandshake, RTT0) True
@@ -196,7 +206,8 @@ spec = do
                 waitS
                 C.run testClientConfig (\_ -> threadDelay 1000000)
                     `shouldThrow` frameEncodingErrorSent
-        it "MUST send TRANSPORT_PARAMETER_ERROR on retry_source_connection_id without a Retry [Transport 7.3]" $ do
+        it
+            "MUST send TRANSPORT_PARAMETER_ERROR on retry_source_connection_id without a Retry [Transport 7.3]" $ do
             let withRetrySrc p = p{retrySourceConnectionId = Just $ toCID "\x01\x02\x03\x04"}
                 sc = sc0{scHooks = (scHooks sc0){onTransportParametersCreated = withRetrySrc}}
             E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 2000000) killThread $ \_ -> do
@@ -207,7 +218,10 @@ spec = do
             let sc = sc0{scHooks = (scHooks sc0){onPlainCreated = doubleHandshakeDone}}
             count <- newIORef (0 :: Int)
             let bump _ = atomicModifyIORef' count $ \n -> (n + 1, ())
-                cc = testClientConfig{ccHooks = (ccHooks testClientConfig){onConnectionEstablished = bump}}
+                cc =
+                    testClientConfig
+                        { ccHooks = (ccHooks testClientConfig){onConnectionEstablished = bump}
+                        }
             E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 2000000) killThread $ \_ -> do
                 waitS
                 C.run cc $ \conn -> do
@@ -340,7 +354,8 @@ spec = do
             -- timeout does not end on Windows.
             let dcid = BS.replicate 21 1
                 datagram scid n =
-                    let hdr = BS.concat ["\x80\x0a\x0b\x0c\x0d", BS.singleton 21, dcid, BS.singleton 4, scid]
+                    let hdr =
+                            BS.concat ["\x80\x0a\x0b\x0c\x0d", BS.singleton 21, dcid, BS.singleton 4, scid]
                      in hdr <> BS.replicate (n - BS.length hdr) 0
                 small = BS.replicate 4 2
                 large = BS.replicate 4 3
@@ -763,7 +778,10 @@ testLowered0RTT cc1 sc waitS lower = do
 -- | Sent before the handshake is over, so in 0-RTT.
 challengeIn0RTT :: Connection -> IO ()
 challengeIn0RTT conn =
-    sendFrames conn RTT0Level [PathChallenge (PathData "\x01\x02\x03\x04\x05\x06\x07\x08")]
+    sendFrames
+        conn
+        RTT0Level
+        [PathChallenge (PathData "\x01\x02\x03\x04\x05\x06\x07\x08")]
 
 doubleHandshakeDone :: EncryptionLevel -> Plain -> Plain
 doubleHandshakeDone _ plain = plain{plainFrames = concatMap twice $ plainFrames plain}

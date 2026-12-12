@@ -8,8 +8,8 @@ import Data.ByteString (ByteString)
 import Data.Maybe (isJust)
 
 import {-# SOURCE #-} Network.QUIC.Connection.Types (
-    waitFinishedSTM,
     connectionEndedSTM,
+    waitFinishedSTM,
  )
 import Network.QUIC.Stream.Types
 

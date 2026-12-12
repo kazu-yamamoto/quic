@@ -119,83 +119,83 @@ closure'' conn ldcc frame = do
     -- Masked from the preparation's end to the fork, so that the buffers
     -- are freed by this thread or by the closer, never by both.
     E.mask $ \restore -> do
-      (pto, send, recvWithin, hook, clos) <- (`E.onException` freeBufs) $ restore $ do
-        -- This must be called before freeResourcesin runClient.
-        siz <- encodeCC conn sendbuf bufsiz frame
-        let send
-                | connected = void $ NS.sendBuf sock sendbuf siz
-                | otherwise = void $ NS.sendBufTo sock sendbuf siz peersa
-        -- recv and clos
-        killReaders conn -- client only
-        let (recvWithin, clos) = case mrecvbuf of
-                Nothing ->
-                    -- The server reads its datagrams from a queue, not from
-                    -- a socket: the deadline is waited for beside it.
-                    ( \(Microseconds us) -> do
-                        expired <- registerDelay $ toDelay (Microseconds us)
-                        atomically $
-                            (True <$ connRecv conn)
-                                `orElse` (False <$ (readTVar expired >>= check))
-                    , return ()
-                    )
-                Just recvbuf ->
-                    -- The deadline is waited for beside the receive rather
-                    -- than thrown at it: an asynchronous exception does not
-                    -- reach a thread blocked in a socket call on Windows.
-                    -- Nothing is abandoned, so nothing has to be closed to
-                    -- end it either.
-                    let recv' (Microseconds us) = do
+        (pto, send, recvWithin, hook, clos) <- (`E.onException` freeBufs) $ restore $ do
+            -- This must be called before freeResourcesin runClient.
+            siz <- encodeCC conn sendbuf bufsiz frame
+            let send
+                    | connected = void $ NS.sendBuf sock sendbuf siz
+                    | otherwise = void $ NS.sendBufTo sock sendbuf siz peersa
+            -- recv and clos
+            killReaders conn -- client only
+            let (recvWithin, clos) = case mrecvbuf of
+                    Nothing ->
+                        -- The server reads its datagrams from a queue, not from
+                        -- a socket: the deadline is waited for beside it.
+                        ( \(Microseconds us) -> do
                             expired <- registerDelay $ toDelay (Microseconds us)
-                            let giveUp = check =<< readTVar expired
-                                again = recv' (Microseconds us)
-                            if connected
-                                then isRight <$> NS.recvBufWith sock recvbuf bufsiz giveUp
-                                else do
-                                    r <- NS.recvBufFromWith sock recvbuf bufsiz giveUp
-                                    case r of
-                                        Left () -> return False
-                                        Right (_, sa)
-                                            | sa /= peersa -> again
-                                            | otherwise -> return True
-                        -- 'killReaders' above has seen the readers out,
-                        -- and this runs on the way out of the closer, the
-                        -- last thread to send or receive on it: @close(2)@
-                        -- is enough.
-                        clos' = do
-                            NS.unsafeClose sock
-                            -- This is just in case.
-                            getSocket conn >>= NS.unsafeClose
-                     in (recv', clos')
-        -- hook
-        let hook = onCloseCompleted $ connHooks conn
-        pto <- getPTO ldcc
-        -- The first one goes out here, in the thread that is ending the
-        -- connection, rather than in the closer below: a server that is
-        -- stopping lets go of its sockets as soon as its connections have
-        -- ended, and a CONNECTION_CLOSE still waiting its turn on a thread
-        -- of its own misses them.  The closer repeats it for a peer that
-        -- did not hear it, which is what it is for.  It failing would
-        -- replace why the connection ended, and leak what is freed below.
-        sendOrLose conn send
-        return (pto, send, recvWithin, hook, clos)
-      -- The socket is not left owned by a closer which was never forked.
-      -- It outlives the connection, for 3 PTO at most.
-      writeIORef (connCloserOwnsSocket conn) True
-      forkCloser <- readIORef $ connForkCloser conn
-      -- Three rounds of at most 1.5 PTO each, and a margin.
-      forkCloser
-          (5 * pto)
-          ( do
-              labelMe "QUIC closer"
-              e <- E.try $ restore $ closer conn pto send recvWithin hook
-              case e of
-                  -- Whoever stops the closer, as 'waitClosers' does, is told.
-                  Left e'
-                      | isAsyncException e' -> E.throwIO e'
-                      | otherwise -> connDebugLog conn $ "closure' " <> bhow (e' :: E.SomeException)
-                  Right _ -> return ()
-          )
-          (freeBufs >> clos)
+                            atomically $
+                                (True <$ connRecv conn)
+                                    `orElse` (False <$ (readTVar expired >>= check))
+                        , return ()
+                        )
+                    Just recvbuf ->
+                        -- The deadline is waited for beside the receive rather
+                        -- than thrown at it: an asynchronous exception does not
+                        -- reach a thread blocked in a socket call on Windows.
+                        -- Nothing is abandoned, so nothing has to be closed to
+                        -- end it either.
+                        let recv' (Microseconds us) = do
+                                expired <- registerDelay $ toDelay (Microseconds us)
+                                let giveUp = check =<< readTVar expired
+                                    again = recv' (Microseconds us)
+                                if connected
+                                    then isRight <$> NS.recvBufWith sock recvbuf bufsiz giveUp
+                                    else do
+                                        r <- NS.recvBufFromWith sock recvbuf bufsiz giveUp
+                                        case r of
+                                            Left () -> return False
+                                            Right (_, sa)
+                                                | sa /= peersa -> again
+                                                | otherwise -> return True
+                            -- 'killReaders' above has seen the readers out,
+                            -- and this runs on the way out of the closer, the
+                            -- last thread to send or receive on it: @close(2)@
+                            -- is enough.
+                            clos' = do
+                                NS.unsafeClose sock
+                                -- This is just in case.
+                                getSocket conn >>= NS.unsafeClose
+                         in (recv', clos')
+            -- hook
+            let hook = onCloseCompleted $ connHooks conn
+            pto <- getPTO ldcc
+            -- The first one goes out here, in the thread that is ending the
+            -- connection, rather than in the closer below: a server that is
+            -- stopping lets go of its sockets as soon as its connections have
+            -- ended, and a CONNECTION_CLOSE still waiting its turn on a thread
+            -- of its own misses them.  The closer repeats it for a peer that
+            -- did not hear it, which is what it is for.  It failing would
+            -- replace why the connection ended, and leak what is freed below.
+            sendOrLose conn send
+            return (pto, send, recvWithin, hook, clos)
+        -- The socket is not left owned by a closer which was never forked.
+        -- It outlives the connection, for 3 PTO at most.
+        writeIORef (connCloserOwnsSocket conn) True
+        forkCloser <- readIORef $ connForkCloser conn
+        -- Three rounds of at most 1.5 PTO each, and a margin.
+        forkCloser
+            (5 * pto)
+            ( do
+                labelMe "QUIC closer"
+                e <- E.try $ restore $ closer conn pto send recvWithin hook
+                case e of
+                    -- Whoever stops the closer, as 'waitClosers' does, is told.
+                    Left e'
+                        | isAsyncException e' -> E.throwIO e'
+                        | otherwise -> connDebugLog conn $ "closure' " <> bhow (e' :: E.SomeException)
+                    Right _ -> return ()
+            )
+            (freeBufs >> clos)
 
 encodeCC :: Connection -> Buffer -> BufferSize -> Frame -> IO Int
 encodeCC conn sendbuf0 bufsiz0 frame = do

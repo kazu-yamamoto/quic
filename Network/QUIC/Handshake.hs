@@ -281,7 +281,9 @@ setPeerParams conn ctx peerExts = do
         when (isClient conn) $ do
             ensure (originalDestinationConnectionId params) $ origDstCID peerAuthCIDs
             -- RFC 9000 Sec 7.3: present if and only if we took a Retry.
-            when (retrySourceConnectionId params /= retrySrcCID peerAuthCIDs) sendCCParamError
+            when
+                (retrySourceConnectionId params /= retrySrcCID peerAuthCIDs)
+                sendCCParamError
     ensure _ Nothing = return ()
     ensure v0 v1
         | v0 == v1 = return ()

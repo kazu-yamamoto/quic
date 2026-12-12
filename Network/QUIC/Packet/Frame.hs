@@ -23,8 +23,8 @@ encodeFrames frames = withWriteBuffer 2048 $ \wbuf ->
     let loop [] = return ()
         loop [Datagram _ dat] = encodeDatagramFinal wbuf dat
         loop [f] = encodeFrame wbuf f
-        loop (f:fs) = encodeFrame wbuf f >> loop fs
-    in loop frames
+        loop (f : fs) = encodeFrame wbuf f >> loop fs
+     in loop frames
 
 encodeFramesWithPadding
     :: Buffer

@@ -56,12 +56,16 @@ serverH3 conn =
 --   connection: closing it here could lose data not yet acknowledged.
 serverPF :: Connection -> IO ()
 serverPF conn =
-    connDebugLog conn "Connection terminated" `onE` accepting conn (\s ->
-        when (isClientInitiatedBidirectional $ streamId s) $ do
-            bs <- recvStream s 8
-            n <- withReadBuffer bs read64
-            loop s n
-            closeStream s)
+    connDebugLog conn "Connection terminated"
+        `onE` accepting
+            conn
+            ( \s ->
+                when (isClientInitiatedBidirectional $ streamId s) $ do
+                    bs <- recvStream s 8
+                    n <- withReadBuffer bs read64
+                    loop s n
+                    closeStream s
+            )
   where
     bs1024 = BS.replicate 1024 65
     loop _ 0 = return ()

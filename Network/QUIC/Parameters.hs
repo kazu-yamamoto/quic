@@ -16,9 +16,9 @@ module Network.QUIC.Parameters (
 
 import qualified Control.Exception as E
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Short as Short
 import Data.Set (Set)
 import qualified Data.Set as Set
-import qualified Data.ByteString.Short as Short
 import Network.Control
 import System.IO.Unsafe (unsafeDupablePerformIO)
 
@@ -34,6 +34,7 @@ decodeParameters bs = decodeParameterList bs >>= fromParameterList
 -- | A variable-length integer, as on the wire: one past 32 bits is not
 --   another parameter with the low bits of its own.
 newtype Key = Key Int64 deriving (Eq, Ord, Show)
+
 type Value = ByteString
 
 type ParameterList = [(Key, Value)]
@@ -264,7 +265,11 @@ diff params label key enc
 
 -- | For the parameters absent by default: sent only when present.
 present
-    :: (Parameters -> Maybe a) -> Key -> (a -> Value) -> Parameters -> Maybe (Key, Value)
+    :: (Parameters -> Maybe a)
+    -> Key
+    -> (a -> Value)
+    -> Parameters
+    -> Maybe (Key, Value)
 present label key enc params = case label params of
     Nothing -> Nothing
     Just v -> Just (key, enc v)
@@ -272,7 +277,11 @@ present label key enc params = case label params of
 toParameterList :: Parameters -> ParameterList
 toParameterList p =
     catMaybes
-        [ present originalDestinationConnectionId OriginalDestinationConnectionId fromCID p
+        [ present
+            originalDestinationConnectionId
+            OriginalDestinationConnectionId
+            fromCID
+            p
         , diff p maxIdleTimeout MaxIdleTimeout encMilliseconds
         , present statelessResetToken StateLessResetToken encSRT p
         , diff p maxUdpPayloadSize MaxUdpPayloadSize encInt

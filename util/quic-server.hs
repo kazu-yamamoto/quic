@@ -6,9 +6,9 @@
 module Main where
 
 import qualified Control.Exception as E
+import Control.Monad (when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Control.Monad (when)
 import qualified Data.List as L
 import Network.TLS (Credentials (..), credentialLoadX509)
 import qualified Network.TLS.SessionManager as SM

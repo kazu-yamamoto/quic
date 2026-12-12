@@ -14,18 +14,18 @@ module Common (
 ) where
 
 import qualified Control.Exception as E
+import Control.Monad (foldM)
 import Data.Bits
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import Control.Monad (foldM)
 import Data.Maybe
+import Network.TLS hiding (Version)
 import System.Console.GetOpt
 import System.Environment (getProgName)
 import System.Exit
 import System.IO (hPutStrLn, stderr)
 import Text.Read (readMaybe)
-import Network.TLS hiding (Version)
 
 import Network.QUIC.Internal
 
@@ -82,7 +82,8 @@ numArg name set str o = case readMaybe str of
 -- | Parsing the options, or showing the usage and exiting with 2.
 parseOpts :: String -> [OptDescr (Opt o)] -> o -> [String] -> IO (o, [String])
 parseOpts usage options def argv = case getOpt Permute options argv of
-    (fs, n, []) -> either (exitUsage usage options) (\o -> return (o, n)) $ foldM (flip id) def fs
+    (fs, n, []) ->
+        either (exitUsage usage options) (\o -> return (o, n)) $ foldM (flip id) def fs
     (_, _, errs) -> exitUsage usage options $ concat errs
 
 -- | Showing the message and the usage, and exiting with 2.

@@ -99,14 +99,15 @@ readerClient retired s0 conn = handleLogUnit logAction $ (`E.finally` leave) $ d
     -- An error such as ECONNREFUSED, from an ICMP message on a connected
     -- socket, used to end the reader and leave the connection deaf until
     -- its idle timeout.  A socket closed under the receive is not retried.
-    recvAgain rcv = rcv `E.catch` \e ->
-        if isClosedSocketError e
-            then E.throwIO e
-            else do
-                logAction $ "recv again: " <> bhow e
-                -- An error that persists would otherwise spin.
-                threadDelay recvRetryDelay
-                recvAgain rcv
+    recvAgain rcv =
+        rcv `E.catch` \e ->
+            if isClosedSocketError e
+                then E.throwIO e
+                else do
+                    logAction $ "recv again: " <> bhow e
+                    -- An error that persists would otherwise spin.
+                    threadDelay recvRetryDelay
+                    recvAgain rcv
     logAction msg = connDebugLog conn ("debug: readerClient: " <> msg)
     putQ _ (PacketIB BrokenPacket _) = return ()
     putQ t (PacketIV pkt@(VersionNegotiationPacket dCID sCID peerVers)) = do

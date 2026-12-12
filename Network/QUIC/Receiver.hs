@@ -47,7 +47,9 @@ receiver conn = do
     -- A server's handshake has 'handshakeTimeout', however busy the peer.
     hsExpired <-
         if isServer conn
-            then let Microseconds us = milliToMicro handshakeTimeout in registerDelay (fromIntegral us)
+            then
+                let Microseconds us = milliToMicro handshakeTimeout
+                 in registerDelay (fromIntegral us)
             else newTVarIO False
     receiverWith conn hsExpired
 

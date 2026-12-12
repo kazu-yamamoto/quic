@@ -14,8 +14,8 @@ import Network.TLS hiding (
     defaultHooks,
     defaultSupported,
  )
-import Network.TLS.QUIC
 import Network.TLS.Extra.Cipher
+import Network.TLS.QUIC
 
 import Network.QUIC.Imports
 import Network.QUIC.Parameters
@@ -41,7 +41,8 @@ data Hooks = Hooks
         :: [(EncryptionLevel, CryptoData)]
         -> ([(EncryptionLevel, CryptoData)], Bool)
     , onResetStreamReceived :: Stream -> ApplicationProtocolError -> IO ()
-    , onResetStreamReceived2 :: Maybe Stream -> ApplicationProtocolError -> Int64 -> IO ()
+    , onResetStreamReceived2
+        :: Maybe Stream -> ApplicationProtocolError -> Int64 -> IO ()
     , onServerReady :: IO ()
     , onConnectionEstablished :: ConnectionInfo -> IO ()
     }

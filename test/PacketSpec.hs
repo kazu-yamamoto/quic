@@ -69,13 +69,15 @@ spec = do
     describe "packets waiting for their keys" $ do
         let withPacket = do
                 (clientConn, serverConn) <- makeConnections serverConf Version1
-                bin <- packetFrom clientConn (Initial Version1 clientChosenCID (toCID "") "") False
+                bin <-
+                    packetFrom clientConn (Initial Version1 clientChosenCID (toCID "") "") False
                 (PacketIC cpkt lvl _, _) <- decodePacket bin True
                 tim <- getTimeMicrosecond
                 return (serverConn, mkReceivedPacket cpkt tim (BS.length bin) lvl)
         it "are kept up to maxPendingPackets" $ do
             (serverConn, rpkt) <- withPacket
-            kept <- replicateM (maxPendingPackets + 8) $ putOffCrypto serverConn RTT1Level rpkt
+            kept <-
+                replicateM (maxPendingPackets + 8) $ putOffCrypto serverConn RTT1Level rpkt
             length (filter id kept) `shouldBe` maxPendingPackets
         -- Emptied, the queue takes as many again.
         it "are let go once their keys are there" $ do
@@ -96,7 +98,11 @@ spec = do
                     threadDelay (us `div` 2)
                     ackElicitingSent serverConn
             r <- withAsync sendHalfway $ \_ ->
-                Timeout.timeout (3 * us) (E.try (withIdle serverConn (receiver serverConn)) :: IO (Either QUICException ()))
+                Timeout.timeout
+                    (3 * us)
+                    ( E.try (withIdle serverConn (receiver serverConn))
+                        :: IO (Either QUICException ())
+                    )
             Microseconds spent <- getElapsedTimeMicrosecond t0
             either (const True) (const False) <$> r `shouldBe` Just True
             fromIntegral spent `shouldSatisfy` (>= us + us `div` 2)

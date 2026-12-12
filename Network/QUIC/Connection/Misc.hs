@@ -68,8 +68,8 @@ import Control.Concurrent.STM (
     writeTVar,
  )
 import qualified Control.Exception as E
-import Foreign.Marshal.Alloc (free, mallocBytes)
 import qualified Control.Monad.STM as STM
+import Foreign.Marshal.Alloc (free, mallocBytes)
 import Network.Socket (SockAddr, Socket, unsafeClose)
 import qualified System.ThreadManager as T
 import qualified System.Watchdog as W

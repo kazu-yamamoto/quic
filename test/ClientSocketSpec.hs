@@ -7,8 +7,8 @@ import qualified Control.Exception as E
 import Control.Monad
 import Data.IORef
 import qualified Network.Socket as NS
-import qualified System.Info as Info
 import System.IO.Error (isUserError)
+import qualified System.Info as Info
 import qualified System.Timeout as Timeout
 import Test.Hspec
 
