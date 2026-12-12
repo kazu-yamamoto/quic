@@ -141,6 +141,9 @@ instance Eq MigrationState where
 data Coder = Coder
     { encrypt :: Buffer -> PlainText -> AssDat -> PacketNumber -> IO Int
     , decrypt :: Buffer -> CipherText -> AssDat -> PacketNumber -> IO Int
+    , gcmMask :: Maybe GcmMask
+    -- ^ Where 'encrypt' writes the mask the 'Protector' reads, for AES-GCM:
+    --   the coder after a key update must write it too
     }
 
 initialCoder :: Coder
@@ -148,6 +151,7 @@ initialCoder =
     Coder
         { encrypt = \_ _ _ _ -> return (-1)
         , decrypt = \_ _ _ _ -> return (-1)
+        , gcmMask = Nothing
         }
 
 data Coder1RTT = Coder1RTT
