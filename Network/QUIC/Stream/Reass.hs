@@ -14,6 +14,8 @@ import Control.Concurrent.STM
 import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Sequence (Seq, ViewL (..), ViewR (..), viewl, viewr, (><), (|>))
+import qualified Data.Sequence as Seq
 
 import Network.QUIC.Imports
 import Network.QUIC.Stream.Misc
@@ -136,12 +138,13 @@ putRxCryptoData s lim rx@(RxStreamData _ off len _) put = do
         then return OverLimit
         else tryReassemble s rx put (return ())
 
--- | Take the octets of a fragment which are neither delivered nor held,
+-- | Take the octets of a frame which are neither delivered nor held,
 --   deliver whatever that makes contiguous, and say how many were new.
 --
 -- What is held is kept disjoint, so a copy sent again with other boundaries
 -- -- a retransmission, or a CRYPTO flight repacketized after a PTO -- adds
--- exactly what it brings, and the count of pieces held is the true one.
+-- exactly what it brings.  It is also kept joined, so the fragments held
+-- are the gaps, however many frames filled them.
 tryReassemble
     :: Stream -> RxStreamData -> (StreamData -> IO ()) -> IO () -> IO FlowCntl
 tryReassemble Stream{..} (RxStreamData dat off len fin) put putFin = do
@@ -154,7 +157,11 @@ tryReassemble Stream{..} (RxStreamData dat off len fin) put putFin = do
         -- 'streamFin' is set by the first FIN, or when we stop receiving.
         finNew = fin && not fin0
         mfin1 = if finNew then Just (off + fromIntegral len) else mfin
-        (ready, held1, off1) = deliverable off0 $ foldr (uncurry Map.insert) held new
+        (ready, held1, off1)
+            -- In order with nothing held, the common case: no Map at all.
+            | Map.null held && off == off0 =
+                ([dat | not (BS.null dat)], held, off0 + len64 dat)
+            | otherwise = deliverable off0 $ foldr (uncurry insertFrag) held new
         done = mfin1 == Just off1
     if
         | newLen == 0 && not finNew -> return Duplicated
@@ -167,32 +174,48 @@ tryReassemble Stream{..} (RxStreamData dat off len fin) put putFin = do
             when done putFin
             return $ Reassembled newLen
 
--- | The parts of the octets at an offset which no held piece covers.
-uncovered
-    :: Map Offset StreamData -> Offset -> StreamData -> [(Offset, StreamData)]
+-- | The parts of the octets at an offset which no held fragment covers.
+uncovered :: Map Offset Frag -> Offset -> StreamData -> [(Offset, StreamData)]
 uncovered held = go
   where
     go s d
         | BS.null d = []
-        | Just (k, v) <- Map.lookupLE s held
-        , k + len64 v > s =
-            -- Less than the held piece, so an Int.
-            let e = k + len64 v in go e $ BS.drop (fromIntegral (e - s)) d
+        | Just (_, Frag e _) <- Map.lookupLE s held
+        , e > s =
+            -- Less than the held fragment, so an Int.
+            go e $ BS.drop (fromIntegral (e - s)) d
         | Just (k, _) <- Map.lookupGT s held
         , k < s + len64 d =
             let (d1, d2) = BS.splitAt (fromIntegral (k - s)) d in (s, d1) : go k d2
         | otherwise = [(s, d)]
 
--- | The pieces which follow on from an offset, without a gap.
+-- | Hold octets no fragment covers, joined to the fragments they touch.
+insertFrag :: Offset -> StreamData -> Map Offset Frag -> Map Offset Frag
+insertFrag s d m0 = Map.insert s1 (Frag e2 ds2) m2
+  where
+    e = s + len64 d
+    (s1, ds1) = case Map.lookupLT s m0 of
+        Just (k, Frag e0 ds) | e0 == s -> (k, joinChunks ds $ Seq.singleton d)
+        _ -> (s, Seq.singleton d)
+    (e2, ds2, m2) = case Map.lookup e m0 of
+        Just (Frag e' ds) -> (e', joinChunks ds1 ds, Map.delete e m0)
+        Nothing -> (e, ds1, m0)
+
+-- | Two sequences of chunks one after the other, copying the two that meet
+--   into one if either is small.
+joinChunks :: Seq StreamData -> Seq StreamData -> Seq StreamData
+joinChunks xs ys = case (viewr xs, viewl ys) of
+    (xs' :> x, y :< ys')
+        | BS.length x < minReassChunk || BS.length y < minReassChunk ->
+            (xs' |> (x <> y)) >< ys'
+    _ -> xs >< ys
+
+-- | The fragment which starts at an offset, if any: being joined to all it
+--   touches, it is all that can be delivered.
 deliverable
-    :: Offset
-    -> Map Offset StreamData
-    -> ([StreamData], Map Offset StreamData, Offset)
+    :: Offset -> Map Offset Frag -> ([StreamData], Map Offset Frag, Offset)
 deliverable o m = case Map.minViewWithKey m of
-    Just ((k, d), m')
-        | k == o ->
-            let (ds, m'', o') = deliverable (o + len64 d) m'
-             in (d : ds, m'', o')
+    Just ((k, Frag e ds), m') | k == o -> (toList ds, m', e)
     _ -> ([], m, o)
 
 len64 :: StreamData -> Offset

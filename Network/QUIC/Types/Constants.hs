@@ -79,10 +79,17 @@ cryptoBufferSize = 65536
 -- scattered offsets therefore buy a peer two orders of magnitude on what its
 -- window says it is spending.
 --
--- Reordering in practice leaves a handful of gaps, not a thousand, so this is
--- far above anything real and still a bound.
+-- Contiguous octets are held as one fragment, so this counts the gaps.
+-- Reordering in practice leaves a handful of them, not a thousand, so this
+-- is far above anything real and still a bound.
 maxReassFragments :: Int
 maxReassFragments = 1024
+
+-- | Below this, a chunk joined to a held fragment is copied together with
+--   its neighbour, so that contiguous one-octet frames cannot buy what
+--   scattered ones are refused: every chunk but the last is at least this.
+minReassChunk :: Int
+minReassChunk = 256
 
 ----------------------------------------------------------------
 

@@ -28,6 +28,21 @@ spec = do
             held <- mapM put [1 .. fromIntegral maxReassFragments]
             map isReassembled held `shouldSatisfy` and
             put (fromIntegral maxReassFragments + 1) `shouldReturn` TooFragmented
+        -- One lost packet leaves one gap, however many frames follow it.
+        it "holds the frames behind a gap as one fragment" $ do
+            strm <- scratchStream serverConf
+            let n = fromIntegral maxReassFragments * 2
+            answers <- mapM (\i -> putFrag strm (i * 100) (i * 100 + 100) False) [1 .. n]
+            answers `shouldSatisfy` all (== Reassembled 100)
+            putFrag strm 0 100 False `shouldReturn` Reassembled 100
+            takeRecvStreamQwithSize strm 1000000 `shouldReturn` octets 0 (n * 100 + 100)
+        it "holds one-octet frames behind a gap" $ do
+            strm <- scratchStream serverConf
+            let n = fromIntegral maxReassFragments * 8
+            answers <- mapM (\i -> putFrag strm i (i + 1) False) [1 .. n]
+            answers `shouldSatisfy` all (== Reassembled 1)
+            putFrag strm 0 1 False `shouldReturn` Reassembled 1
+            takeRecvStreamQwithSize strm 1000000 `shouldReturn` octets 0 (n + 1)
         it "keeps taking fragments it can deliver" $ do
             strm <- scratchStream serverConf
             -- In order, so each one goes straight out and nothing is held.
