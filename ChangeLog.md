@@ -134,6 +134,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#318](https://github.com/kazu-yamamoto/quic/pull/318)
 * Hold contiguous stream data as one fragment
   [#319](https://github.com/kazu-yamamoto/quic/pull/319)
+* Keep the header protection mask right after a key update
+  [#321](https://github.com/kazu-yamamoto/quic/pull/321)
 
 ## 0.3.26
 
