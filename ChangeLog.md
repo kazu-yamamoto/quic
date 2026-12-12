@@ -132,6 +132,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#316](https://github.com/kazu-yamamoto/quic/pull/316)
 * Remove unreachable error calls
   [#318](https://github.com/kazu-yamamoto/quic/pull/318)
+* Hold contiguous stream data as one fragment
+  [#319](https://github.com/kazu-yamamoto/quic/pull/319)
 
 ## 0.3.26
 
