@@ -136,10 +136,10 @@ makeNonce (IV iv) pn = Nonce nonce
 -- PN          +000000000000000000+-------+
 --             dst
 -- Nonce       +IIIIIIIIIIIIIIIIII--------+
+-- A PN longer than IV loses its upper octets.
 bsXORpad :: ByteString -> ByteString -> ByteString
-bsXORpad (PS fp0 off0 len0) (PS fp1 off1 len1)
-    | len0 < len1 = error "bsXORpad"
-    | otherwise = BS.unsafeCreate len0 $ \dst ->
+bsXORpad (PS fp0 off0 len0) (PS fp1 off1' len1') =
+    BS.unsafeCreate len0 $ \dst ->
         withForeignPtr fp0 $ \p0 ->
             withForeignPtr fp1 $ \p1 -> do
                 let src0 = p0 `plusPtr` off0
@@ -148,6 +148,8 @@ bsXORpad (PS fp0 off0 len0) (PS fp1 off1 len1)
                 copyBytes dst src0 diff
                 loop (dst `plusPtr` diff) (src0 `plusPtr` diff) src1 len1
   where
+    len1 = min len0 len1'
+    off1 = off1' + len1' - len1
     loop :: Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Int -> IO ()
     loop _ _ _ 0 = return ()
     loop dst src0 src1 len = do

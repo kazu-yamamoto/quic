@@ -40,18 +40,16 @@ validAckInfo (AckInfo lpn fr grs) = lpn >= 0 && fr >= 0 && stt >= 0 && go stt gr
         lo = z - r
 
 -- |
--- >>> toAckInfo [9]
+-- >>> toAckInfo 9 []
 -- AckInfo 9 0 []
--- >>> toAckInfo [9,8,7]
+-- >>> toAckInfo 9 [8,7]
 -- AckInfo 9 2 []
--- >>> toAckInfo [8,7,3,2]
+-- >>> toAckInfo 8 [7,3,2]
 -- AckInfo 8 1 [(2,1)]
--- >>> toAckInfo [9,8,7,5,4]
+-- >>> toAckInfo 9 [8,7,5,4]
 -- AckInfo 9 2 [(0,1)]
-toAckInfo :: [PacketNumber] -> AckInfo
-toAckInfo [] = error "toAckInfo"
-toAckInfo [l] = AckInfo l 0 []
-toAckInfo (l : ls) = ack l ls 0
+toAckInfo :: PacketNumber -> [PacketNumber] -> AckInfo
+toAckInfo l ls = ack l ls 0
   where
     ack _ [] fr = AckInfo l fr []
     ack p (x : xs) fr

@@ -339,9 +339,9 @@ mkPlainPacket conn lvl frames0 ppns = do
     let ackEli
             | null frames0 = False
             | otherwise = True
-        frames
-            | nullPeerPacketNumbers ppns = frames0
-            | otherwise = mkAck ppns : frames0
+        frames = case fromPeerPacketNumbers ppns of
+            [] -> frames0
+            l : ls -> mkAck l ls : frames0
     header <- mkHeader conn lvl
     mypn <- nextPacketNumber conn
     let convert = onPlainCreated $ connHooks conn
@@ -349,8 +349,7 @@ mkPlainPacket conn lvl frames0 ppns = do
         ppkt = PlainPacket header plain
     return [mkSentPacket mypn lvl ppkt ppns ackEli]
   where
-    mkAck ps =
-        Ack (capAckInfo maxAckFrameSize $ toAckInfo $ fromPeerPacketNumbers ps) noDelay
+    mkAck l ls = Ack (capAckInfo maxAckFrameSize $ toAckInfo l ls) noDelay
 
 -- | What an ACK frame may take.  A 1200-octet 1-RTT packet holding the
 --   largest STREAM frame built here (1059) has about 100 octets left

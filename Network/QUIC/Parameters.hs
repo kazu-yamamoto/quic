@@ -162,9 +162,8 @@ decMilliseconds bs = Milliseconds <$> decInt bs
 encMilliseconds :: Milliseconds -> ByteString
 encMilliseconds (Milliseconds n) = encodeInt $ fromIntegral n
 
-fromVersionInfo :: Maybe VersionInfo -> Value
-fromVersionInfo Nothing = "" -- never reach
-fromVersionInfo (Just VersionInfo{..}) = unsafeDupablePerformIO $
+fromVersionInfo :: VersionInfo -> Value
+fromVersionInfo VersionInfo{..} = unsafeDupablePerformIO $
     withWriteBuffer len $ \wbuf -> do
         let putVersion (Version ver) = write32 wbuf ver
         putVersion chosenVersion
@@ -263,16 +262,19 @@ diff params label key enc
     val = label params
     val0 = label baseParameters
 
+-- | For the parameters absent by default: sent only when present.
+present
+    :: (Parameters -> Maybe a) -> Key -> (a -> Value) -> Parameters -> Maybe (Key, Value)
+present label key enc params = case label params of
+    Nothing -> Nothing
+    Just v -> Just (key, enc v)
+
 toParameterList :: Parameters -> ParameterList
 toParameterList p =
     catMaybes
-        [ diff
-            p
-            originalDestinationConnectionId
-            OriginalDestinationConnectionId
-            (fromCID . fromJust)
+        [ present originalDestinationConnectionId OriginalDestinationConnectionId fromCID p
         , diff p maxIdleTimeout MaxIdleTimeout encMilliseconds
-        , diff p statelessResetToken StateLessResetToken encSRT
+        , present statelessResetToken StateLessResetToken encSRT p
         , diff p maxUdpPayloadSize MaxUdpPayloadSize encInt
         , diff p initialMaxData InitialMaxData encInt
         , diff p initialMaxStreamDataBidiLocal InitialMaxStreamDataBidiLocal encInt
@@ -283,27 +285,18 @@ toParameterList p =
         , diff p ackDelayExponent AckDelayExponent encInt
         , diff p maxAckDelay MaxAckDelay encMilliseconds
         , diff p disableActiveMigration DisableActiveMigration (const "")
-        , diff p preferredAddress PreferredAddress fromJust
+        , present preferredAddress PreferredAddress id p
         , diff p activeConnectionIdLimit ActiveConnectionIdLimit encInt
-        , diff
-            p
-            initialSourceConnectionId
-            InitialSourceConnectionId
-            (fromCID . fromJust)
-        , diff
-            p
-            retrySourceConnectionId
-            RetrySourceConnectionId
-            (fromCID . fromJust)
+        , present initialSourceConnectionId InitialSourceConnectionId fromCID p
+        , present retrySourceConnectionId RetrySourceConnectionId fromCID p
         , diff p greaseQuicBit GreaseQuicBit (const "")
-        , diff p grease Grease fromJust
-        , diff p versionInformation VersionInformation fromVersionInfo
+        , present grease Grease id p
+        , present versionInformation VersionInformation fromVersionInfo p
         , diff p maxDatagramFrameSize MaxDatagramFrameSize encInt
         ]
 
-encSRT :: Maybe StatelessResetToken -> ByteString
-encSRT (Just (StatelessResetToken srt)) = Short.fromShort srt
-encSRT _ = error "encSRT"
+encSRT :: StatelessResetToken -> ByteString
+encSRT (StatelessResetToken srt) = Short.fromShort srt
 
 encodeParameterList :: ParameterList -> ByteString
 encodeParameterList kvs = unsafeDupablePerformIO $
