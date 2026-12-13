@@ -54,6 +54,10 @@ module Network.QUIC.Stream (
     putRxCryptoData,
     FlowCntl (..),
     tryReassemble,
+    reassCost,
+    dropReass,
+    Reass (..),
+    emptyReass,
 
     -- * Table
     StreamTable,

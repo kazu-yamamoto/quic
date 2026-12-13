@@ -3,7 +3,9 @@
 module ReassSpec where
 
 import qualified Data.ByteString as BS
+import Data.IORef
 import Data.Int (Int64)
+import Network.Control (RxFlow (..))
 import Test.Hspec
 
 import Network.QUIC.Internal
@@ -20,36 +22,73 @@ spec = do
         -- scattered offsets stays inside the only thing that was counted,
         -- while every piece costs a ByteString, a heap node and a place in a
         -- sequence to hold.
-        it "refuses to hold a stream in more pieces than the limit" $ do
+        it "refuses to hold a stream past twice its window, fragments charged" $ do
             strm <- scratchStream serverConf
             let put n = putRxStreamData strm $ RxStreamData "x" (n * 2 + 1) 1 False
             -- Odd offsets, so none of them is ever adjacent to another and
             -- none can be delivered: every one has to be held.
-            held <- mapM put [1 .. fromIntegral maxReassFragments]
+            held <- mapM put [1 .. scatteredMax]
             map isReassembled held `shouldSatisfy` and
-            put (fromIntegral maxReassFragments + 1) `shouldReturn` TooFragmented
+            put (scatteredMax + 1) `shouldReturn` TooFragmented
+        -- A peer filling its window in full-sized frames is not refused.
+        it "holds a whole window behind a gap in full-sized frames" $ do
+            strm <- scratchStream serverConf
+            -- Every other frame of 1200 octets, each its own fragment.
+            let frames = [1, 3 .. fromIntegral (scratchWindow `div` 1200) - 1]
+            answers <- mapM (\i -> putFrag strm (i * 1200) (i * 1200 + 1200) False) frames
+            answers `shouldSatisfy` all (== Reassembled 1200)
+        it "forgets what a stream held once it is gone" $ do
+            strm <- scratchStream serverConf
+            let conn = streamConnection strm
+            mapM_ (\i -> putFrag strm (i * 2 + 1) (i * 2 + 2) False) [1 .. 100]
+            readIORef (connReassCost conn) `shouldReturn` 100 * (reassFragmentCost + 1)
+            dropReass strm
+            readIORef (connReassCost conn) `shouldReturn` 0
+            -- Taken after that, but no longer counted.
+            putFrag strm 1001 1002 False `shouldReturn` Reassembled 1
+            readIORef (connReassCost conn) `shouldReturn` 0
+        it "refuses to hold the streams of a connection past twice its window" $ do
+            (conn, _) <- makeConnections serverConf Version1
+            cwin <- rxfBufSize <$> readIORef (flowRx conn)
+            let streams = fromIntegral cwin `div` fromIntegral scratchWindow + 1
+                fill sid = do
+                    strm <- newStream conn sid scratchWindow scratchWindow
+                    mapM
+                        (\n -> putRxStreamData strm $ RxStreamData "x" (n * 2 + 1) 1 False)
+                        [1 .. scatteredMax]
+            answers <- concat <$> mapM fill [0, 4 .. (streams - 1) * 4]
+            -- Each stream alone is within its own limit.
+            total <- readIORef (connReassCost conn)
+            total `shouldSatisfy` (<= reassWindowFactor * fromIntegral cwin)
+            filter (== TooFragmented) answers `shouldSatisfy` (not . null)
+            -- Data in order is still taken.
+            strm <- newStream conn 1000 scratchWindow scratchWindow
+            putFrag strm 0 10 False `shouldReturn` Reassembled 10
         -- One lost packet leaves one gap, however many frames follow it.
         it "holds the frames behind a gap as one fragment" $ do
             strm <- scratchStream serverConf
-            let n = fromIntegral maxReassFragments * 2
+            let n = 2048
             answers <- mapM (\i -> putFrag strm (i * 100) (i * 100 + 100) False) [1 .. n]
             answers `shouldSatisfy` all (== Reassembled 100)
             putFrag strm 0 100 False `shouldReturn` Reassembled 100
             takeRecvStreamQwithSize strm 1000000 `shouldReturn` octets 0 (n * 100 + 100)
+            -- Nothing held, nothing charged.
+            readIORef (connReassCost $ streamConnection strm) `shouldReturn` 0
         it "holds one-octet frames behind a gap" $ do
             strm <- scratchStream serverConf
-            let n = fromIntegral maxReassFragments * 8
+            let n = 8192
             answers <- mapM (\i -> putFrag strm i (i + 1) False) [1 .. n]
             answers `shouldSatisfy` all (== Reassembled 1)
             putFrag strm 0 1 False `shouldReturn` Reassembled 1
             takeRecvStreamQwithSize strm 1000000 `shouldReturn` octets 0 (n + 1)
+            readIORef (connReassCost $ streamConnection strm) `shouldReturn` 0
         it "keeps taking fragments it can deliver" $ do
             strm <- scratchStream serverConf
             -- In order, so each one goes straight out and nothing is held.
             answers <-
                 mapM
                     (\n -> putRxStreamData strm (RxStreamData "x" n 1 False))
-                    [0 .. fromIntegral maxReassFragments + 100]
+                    [0 .. scatteredMax + 100]
             map isReassembled answers `shouldSatisfy` and
         -- A copy sent again with other boundaries brings octets of its own,
         -- and taking none of them leaves a gap that is never filled.
@@ -75,7 +114,7 @@ spec = do
         it "neither counts nor holds a copy of a held fragment" $ do
             strm <- scratchStream serverConf
             putFrag strm 10 20 False `shouldReturn` Reassembled 10
-            answers <- mapM (const $ putFrag strm 12 18 False) [0 .. maxReassFragments]
+            answers <- mapM (const $ putFrag strm 12 18 False) [0 .. 1024 :: Int]
             answers `shouldSatisfy` all (== Duplicated)
             putFrag strm 5 25 False `shouldReturn` Reassembled 10
             putFrag strm 0 5 False `shouldReturn` Reassembled 5
@@ -92,7 +131,16 @@ putFrag strm s e fin =
 scratchStream :: ServerConfig -> IO Stream
 scratchStream serverConf = do
     (conn, _) <- makeConnections serverConf Version1
-    newStream conn 0 1000000 1000000
+    newStream conn 0 scratchWindow scratchWindow
+
+scratchWindow :: Int64
+scratchWindow = 1000000
+
+-- | How many scattered one-octet fragments a scratch stream may hold.
+scatteredMax :: Int64
+scatteredMax =
+    fromIntegral $
+        reassWindowFactor * fromIntegral scratchWindow `div` (reassFragmentCost + 1)
 
 isReassembled :: FlowCntl -> Bool
 isReassembled (Reassembled _) = True
