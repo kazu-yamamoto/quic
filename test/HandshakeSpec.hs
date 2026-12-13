@@ -16,6 +16,11 @@ import qualified Network.Socket as NS
 import qualified Network.Socket.ByteString as NSB
 import Network.TLS (Group (..), HandshakeMode13 (..))
 import qualified Network.TLS as TLS
+import Network.TLS.Extra.Cipher (
+    cipher13_AES_128_GCM_SHA256,
+    cipher13_AES_256_GCM_SHA384,
+    cipher13_CHACHA20_POLY1305_SHA256,
+ )
 import qualified System.Timeout as Timeout
 import Test.Hspec
 
@@ -408,6 +413,51 @@ spec = do
                         }
                 sc = sc0{scParameters = params}
             testHandshake cc sc waitS FullHandshake
+    -- Each suite has its own coders, AES-GCM through crypton's one-call
+    -- interface and ChaCha20-Poly1305 apart, so each is run end to end.
+    describe "each cipher suite"
+        $ forM_
+            [ cipher13_AES_128_GCM_SHA256
+            , cipher13_AES_256_GCM_SHA384
+            , cipher13_CHACHA20_POLY1305_SHA256
+            ]
+        $ \c -> do
+            let cc = testClientConfig{ccCiphers = [c]}
+            it ("exchanges data with " ++ show c) $
+                testEcho cc sc0 waitS c
+            it ("does 0-RTT with " ++ show c) $
+                testHandshake2 cc sc0{scUse0RTT = True} waitS (FullHandshake, RTT0) True
+
+-- | The client sends enough for many packets each way, the server echoes
+--   it back, and both ends must have agreed on the cipher suite.
+testEcho :: ClientConfig -> ServerConfig -> IO () -> TLS.Cipher -> IO ()
+testEcho cc sc waitS c = do
+    mvar <- newEmptyMVar
+    E.bracket (forkIO $ server mvar) killThread $ \_ -> client mvar
+  where
+    content = BS.pack $ take 300000 $ cycle [0 .. 250]
+    client mvar = do
+        waitS
+        C.run cc $ \conn -> do
+            waitEstablished conn
+            cipher <$> getConnectionInfo conn `shouldReturn` c
+            s <- stream conn
+            sendStream s content
+            shutdownStream s
+            recvAll s `shouldReturn` content
+            putMVar mvar ()
+    -- The server holds the connection until the client has it all back.
+    server mvar = S.run sc $ \conn -> do
+        cipher <$> getConnectionInfo conn `shouldReturn` c
+        s <- acceptStream conn
+        recvAll s >>= sendStream s
+        closeStream s
+        takeMVar mvar
+    recvAll s = BS.concat <$> go
+      where
+        go = do
+            bs <- recvStream s 65536
+            if BS.null bs then return [] else (bs :) <$> go
 
 -- | Datagrams larger than the server's receive buffer, to the test server.
 sendOversized :: Int -> IO ()
