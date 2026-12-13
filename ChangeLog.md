@@ -1,5 +1,19 @@
 # ChangeLog
 
+## 0.3.28
+
+Fixes #320, reported by zpzgone: after a 1-RTT key update with AES-GCM,
+packets were sent under a stale header protection mask (since 0.3.6).
+Out-of-order stream data is now held as joined fragments and bounded by
+the receive windows.
+
+* Keep the header protection mask right after a key update (v0.3)
+  [#322](https://github.com/kazu-yamamoto/quic/pull/322)
+* Cipher suite and key update end-to-end tests for v0.3
+  [#325](https://github.com/kazu-yamamoto/quic/pull/325)
+* Reassembly fixes for v0.3
+  [#327](https://github.com/kazu-yamamoto/quic/pull/327)
+
 ## 0.3.27
 
 A fix for the 0.3.26 handshake timeout, which a peer that kept sending
