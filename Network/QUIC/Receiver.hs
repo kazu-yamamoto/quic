@@ -332,12 +332,9 @@ processDecrypted conn mcidChanged rpkt mplain = do
             setPeerPacketNumber conn lvl plainPacketNumber
             qlogReceived conn (PlainPacket hdr plain) tim
             let ackEli = any ackEliciting plainFrames
-            (ckp, cpn) <- getCurrentKeyPhase conn
             let Flags flags = plainFlags
-                nkp = flags `testBit` 2
-            when (nkp /= ckp && plainPacketNumber > cpn) $ do
-                setCurrentKeyPhase conn nkp plainPacketNumber
-                updateCoder1RTT conn ckp -- ckp is now next
+            when (lvl == RTT1Level) $
+                followKeyPhase conn (flags `testBit` 2) plainPacketNumber
             checkRetireOfArrivalCID conn hdr plainFrames
             mapM_ (processFrame conn lvl) plainFrames
             -- What the frames above made us queue, a NEW_CONNECTION_ID
