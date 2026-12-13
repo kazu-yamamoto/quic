@@ -6,6 +6,7 @@ module Network.QUIC.Recovery.Misc (
     setPktNumPersistent,
     setSpeedingUp,
     getSpeedingUp,
+    getLargestAcked,
     getPacketNumberSpaceDiscarded,
     getAndSetPacketNumberSpaceDiscarded,
     setMaxAckDaley,
@@ -35,6 +36,10 @@ setSpeedingUp LDCC{..} = writeIORef speedingUp True
 
 getSpeedingUp :: LDCC -> IO Bool
 getSpeedingUp LDCC{..} = readIORef speedingUp
+
+-- | The largest packet number the peer has acknowledged, -1 if none.
+getLargestAcked :: LDCC -> EncryptionLevel -> IO PacketNumber
+getLargestAcked LDCC{..} lvl = largestAckedPacket <$> readIORef (lossDetection ! lvl)
 
 ----------------------------------------------------------------
 

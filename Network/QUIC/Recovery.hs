@@ -18,6 +18,7 @@ module Network.QUIC.Recovery (
     setPreviousRTT1PPNs,
     getSpeedingUp,
     getPacketNumberSpaceDiscarded,
+    getLargestAcked,
     getAndSetPacketNumberSpaceDiscarded,
     setMaxAckDaley,
     -- PeerPacketNumbers
