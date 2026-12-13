@@ -184,7 +184,7 @@ executable quic-server
         quic,
         time-manager,
         tls,
-        tls-session-manager >=0.0.5
+        tls-session-manager >=0.1.5 && <0.2
 
     if !os(windows)
         build-depends: unix
