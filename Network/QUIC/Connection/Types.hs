@@ -368,6 +368,8 @@ data Connection = Connection
       -- connection's window, for as long as the peer has not finished it.
       -- See 'Network.QUIC.Connection.StreamTable.departStream'.
       departedStreams   :: TVar (Int64Map Departed)
+    , -- | What all the streams hold out of order, as 'reassCost' charges it.
+      connReassCost     :: IORef Int
     , myStreamId        :: TVar Concurrency -- C:0 S:1
     , myUniStreamId     :: TVar Concurrency -- C:2 S:3
     , peerStreamId      :: IORef Concurrency -- C:1 S:0
@@ -507,6 +509,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     peerReceived      <- newPerSpace IntSet.empty
     streamTable       <- newTVarIO emptyStreamTable
     departedStreams   <- newTVarIO IntMap.empty
+    connReassCost     <- newIORef 0
     myStreamId        <- newTVarIO (newConcurrency rl Bidirectional 0)
     myUniStreamId     <- newTVarIO (newConcurrency rl Unidirectional 0)
     peerStreamId      <- newIORef peerConcurrency
