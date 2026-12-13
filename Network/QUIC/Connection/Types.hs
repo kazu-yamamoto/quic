@@ -148,6 +148,14 @@ initialCoder =
         , gcmMask = Nothing
         }
 
+-- | Where a key update we started stands (RFC 9001 Sec 6.1).
+data KeyUpdateState = KeyUpdateState
+    { keyUpdateAwaiting :: Bool
+    -- ^ We have moved to the next key phase and the peer has not yet
+    , keyUpdateFirstSent :: PacketNumber
+    -- ^ The first packet we sent in the current key phase
+    }
+
 data Coder1RTT = Coder1RTT
     { coder1RTT :: Coder
     , secretN :: TrafficSecrets ApplicationSecret
@@ -370,6 +378,7 @@ data Connection = Connection
     -- ^ The Initial keys for the version the peer addressed us in, kept
     --   over a compatible version change (RFC 9368)
     , currentKeyPhase   :: IORef (Bool, PacketNumber)
+    , keyUpdateState    :: IORef KeyUpdateState
     , negotiated        :: IORef Negotiated
     , connMyAuthCIDs    :: IORef AuthCIDs
     , connPeerAuthCIDs  :: IORef AuthCIDs
@@ -487,6 +496,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     protectors        <- newArray (InitialLevel, RTT1Level) initialProtector
     prevInitialKeys   <- newIORef Nothing
     currentKeyPhase   <- newIORef (False, 0)
+    keyUpdateState    <- newIORef $ KeyUpdateState False 0
     negotiated        <- newIORef initialNegotiated
     connMyAuthCIDs    <- newIORef myAuthCIDs
     connPeerAuthCIDs  <- newIORef peerAuthCIDs

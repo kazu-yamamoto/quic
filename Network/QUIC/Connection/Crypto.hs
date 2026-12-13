@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE RecordWildCards #-}
 
 module Network.QUIC.Connection.Crypto (
@@ -26,6 +27,8 @@ module Network.QUIC.Connection.Crypto (
     --
     getCurrentKeyPhase,
     setCurrentKeyPhase,
+    initiateKeyUpdate,
+    followKeyPhase,
 ) where
 
 import Control.Concurrent.STM
@@ -37,6 +40,7 @@ import Network.QUIC.Connection.Types
 import Network.QUIC.Connector
 import Network.QUIC.Crypto
 import Network.QUIC.Imports
+import Network.QUIC.Recovery (getLargestAcked)
 import Network.QUIC.Types
 
 ----------------------------------------------------------------
@@ -275,3 +279,43 @@ getCurrentKeyPhase Connection{..} = readIORef currentKeyPhase
 
 setCurrentKeyPhase :: Connection -> Bool -> PacketNumber -> IO ()
 setCurrentKeyPhase Connection{..} k pn = writeIORef currentKeyPhase (k, pn)
+
+-- | Starting a key update (RFC 9001 Sec 6.1), 'False' if one may not start
+--   yet: before the handshake is confirmed, while the peer has not followed
+--   the last one, or before a packet sent in the current phase is acked.
+initiateKeyUpdate :: Connection -> IO Bool
+initiateKeyUpdate conn@Connection{..} = do
+    -- Established: Finished verified (server), HANDSHAKE_DONE (client).
+    confirmed <- isConnectionEstablished conn
+    KeyUpdateState awaiting first <- readIORef keyUpdateState
+    acked <- getLargestAcked connLDCC RTT1Level
+    if not confirmed || awaiting || acked < first
+        then return False
+        else do
+            (ckp, cpn) <- getCurrentKeyPhase conn
+            next <- readIORef $ packetNumber connState
+            writeIORef keyUpdateState $ KeyUpdateState True next
+            -- The keys of the next phase are ready, made with the current.
+            setCurrentKeyPhase conn (not ckp) cpn
+            return True
+
+-- | Keeping up with the key phase of a 1-RTT packet the peer sent, which
+--   decrypted with the keys of that phase.
+followKeyPhase :: Connection -> Bool -> PacketNumber -> IO ()
+followKeyPhase conn@Connection{..} nkp pn = do
+    (ckp, cpn) <- getCurrentKeyPhase conn
+    KeyUpdateState awaiting _ <- readIORef keyUpdateState
+    if
+        -- The peer has followed ours: the old keys give way to the next.
+        | awaiting && nkp == ckp -> do
+            setCurrentKeyPhase conn ckp pn
+            updateCoder1RTT conn (not ckp)
+            modifyIORef' keyUpdateState $ \s -> s{keyUpdateAwaiting = False}
+        -- The peer has started one.  While ours is not followed, a packet
+        -- in the other phase is an old one, not a new update.
+        | not awaiting && nkp /= ckp && pn > cpn -> do
+            setCurrentKeyPhase conn nkp pn
+            updateCoder1RTT conn ckp -- ckp is now next
+            next <- readIORef $ packetNumber connState
+            writeIORef keyUpdateState $ KeyUpdateState False next
+        | otherwise -> return ()

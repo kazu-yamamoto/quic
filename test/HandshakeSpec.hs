@@ -350,32 +350,52 @@ spec = do
                 testEcho cc sc0 waitS c
             it ("does 0-RTT with " ++ show c) $
                 testHandshake2 cc sc0{scUse0RTT = True} waitS (FullHandshake, RTT0) True
+            it ("updates the keys both ways with " ++ show c) $
+                testEchoWith 3000000 True cc sc0 waitS c
 
 -- | The client sends enough for many packets each way, the server echoes
 --   it back, and both ends must have agreed on the cipher suite.
 testEcho :: ClientConfig -> ServerConfig -> IO () -> TLS.Cipher -> IO ()
-testEcho cc sc waitS c = do
+testEcho = testEchoWith 300000 False
+
+-- | 'testEcho' with @n@ octets, and, if asked, both ends starting key
+--   updates as often as they may while it runs, at least twice each.
+testEchoWith
+    :: Int -> Bool -> ClientConfig -> ServerConfig -> IO () -> TLS.Cipher -> IO ()
+testEchoWith n updates cc sc waitS c = do
     mvar <- newEmptyMVar
     E.bracket (forkIO $ server mvar) killThread $ \_ -> client mvar
   where
-    content = BS.pack $ take 300000 $ cycle [0 .. 250]
+    content = BS.pack $ take n $ cycle [0 .. 250]
     client mvar = do
         waitS
         C.run cc $ \conn -> do
             waitEstablished conn
             cipher <$> getConnectionInfo conn `shouldReturn` c
-            s <- stream conn
-            sendStream s content
-            shutdownStream s
-            recvAll s `shouldReturn` content
+            updating conn $ do
+                s <- stream conn
+                sendStream s content
+                shutdownStream s
+                recvAll s `shouldReturn` content
             putMVar mvar ()
     -- The server holds the connection until the client has it all back.
     server mvar = S.run sc $ \conn -> do
         cipher <$> getConnectionInfo conn `shouldReturn` c
-        s <- acceptStream conn
-        recvAll s >>= sendStream s
-        closeStream s
+        updating conn $ do
+            s <- acceptStream conn
+            recvAll s >>= sendStream s
+            closeStream s
         takeMVar mvar
+    updating conn body
+        | not updates = body
+        | otherwise = do
+            ref <- newIORef (0 :: Int)
+            let update = forever $ do
+                    ok <- initiateKeyUpdate conn
+                    when ok $ modifyIORef' ref (+ 1)
+                    threadDelay 1000
+            withAsync update $ \_ -> body
+            readIORef ref >>= (`shouldSatisfy` (>= 2))
     recvAll s = BS.concat <$> go
       where
         go = do
