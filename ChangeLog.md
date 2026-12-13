@@ -12,7 +12,7 @@ up waiting for the FIN.  `ResumptionInfo` is no longer `Serialise`: use
 client to give up, the `*With` and `*STM` variants of the waits and
 stream operations, `waitServerStoppingSTM`, `setNormalClose`,
 `keepAlive` and `recvDatagramWith`.  It requires time-manager 0.5.3 and
-tls 2.7.  The security fixes of 0.3.26 are included.
+tls 2.7.
 
 * Use Int64 for QUIC's 62-bit integers
   [#252](https://github.com/kazu-yamamoto/quic/pull/252)
@@ -142,6 +142,28 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#324](https://github.com/kazu-yamamoto/quic/pull/324)
 * Bound out-of-order data by the receive window, fragments charged
   [#326](https://github.com/kazu-yamamoto/quic/pull/326)
+
+## 0.3.28
+
+Fixes #320, reported by zpzgone: after a 1-RTT key update with AES-GCM,
+packets were sent under a stale header protection mask (since 0.3.6).
+Out-of-order stream data is now held as joined fragments and bounded by
+the receive windows.
+
+* Keep the header protection mask right after a key update (v0.3)
+  [#322](https://github.com/kazu-yamamoto/quic/pull/322)
+* Cipher suite and key update end-to-end tests for v0.3
+  [#325](https://github.com/kazu-yamamoto/quic/pull/325)
+* Reassembly fixes for v0.3
+  [#327](https://github.com/kazu-yamamoto/quic/pull/327)
+
+## 0.3.27
+
+A fix for the 0.3.26 handshake timeout, which a peer that kept sending
+packets never met.
+
+* Check the server's handshake deadline before taking a packet
+  [#298](https://github.com/kazu-yamamoto/quic/pull/298)
 
 ## 0.3.26
 
