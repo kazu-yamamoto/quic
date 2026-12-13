@@ -11,6 +11,7 @@ module Network.QUIC.Stream.Types (
     RecvStreamQ (..),
     RxStreamData (..),
     Reass (..),
+    emptyReass,
     Frag (..),
     Length,
     syncFinTx,
@@ -94,7 +95,7 @@ newStream streamConnection streamId txLim rxLim = do
     streamStateTx   <- newIORef emptyStreamState
     streamStateRx   <- newIORef emptyStreamState
     streamRecvQ     <- newRecvStreamQ
-    streamReass     <- newIORef $ Reass Map.empty Nothing
+    streamReass     <- newIORef emptyReass
     streamSyncFinTx <- newEmptyTMVarIO
     streamResetTx   <- newTVarIO NotReset
     streamResetRx   <- newIORef Nothing
@@ -135,7 +136,14 @@ data Reass = Reass
     --   starting past the delivered offset
     , reassFin :: Maybe Offset
     -- ^ Where the stream ends, once a FIN is held but not yet delivered
+    , reassBytes :: Int
+    -- ^ The octets in 'reassFrags'
+    , reassGone :: Bool
+    -- ^ The stream is gone, and what it held no longer counted
     }
+
+emptyReass :: Reass
+emptyReass = Reass Map.empty Nothing 0 False
 
 -- | Contiguous octets held, from its key in 'reassFrags' to 'fragEnd'.
 data Frag = Frag

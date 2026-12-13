@@ -99,8 +99,9 @@ resetTxStreamLimits Connection{..} serverParams = do
                 serverInitial sid serverParams
 
 delStream :: Connection -> Stream -> IO ()
-delStream Connection{..} strm =
+delStream Connection{..} strm = do
     atomically $ modifyTVar' streamTable $ deleteStream $ streamId strm
+    dropReass strm
 
 ----------------------------------------------------------------
 
@@ -125,6 +126,7 @@ departStream conn strm = do
     -- The application's own, which only it moves.
     consumed <- getRxConsumed strm
     lim <- getRxMaxStreamData strm
+    dropReass strm
     atomically $ do
         modifyTVar' (streamTable conn) $ deleteStream sid
         owed <- takeRxOwedSTM strm consumed
