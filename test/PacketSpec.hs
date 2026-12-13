@@ -5,14 +5,16 @@ module PacketSpec where
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (withAsync)
 import qualified Control.Exception as E
-import Control.Monad (forM_, forever, replicateM, replicateM_)
+import Control.Monad (forM_, forever, replicateM, replicateM_, when)
 import Data.Bits (shiftR, xor, (.&.), (.|.))
+import qualified Data.ByteArray as BA
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Internal as BS
 import Data.IORef
 import Data.Tuple (swap)
 import Foreign.Ptr (plusPtr)
+import Network.TLS.Extra.Cipher
 import qualified System.Timeout as Timeout
 import Test.Hspec
 
@@ -66,6 +68,40 @@ spec = do
             (PacketIC (CryptPacket _ crypt) lvl _, _) <- decodePacket bin True
             mplain <- decryptCrypt serverConn crypt lvl
             plainPacketNumber <$> mplain `shouldBe` Just 300
+    -- RFC 9001 Sec 5.4 and 6: the header protection key stays across a key
+    -- update, but each packet's mask still comes from its own sample.
+    describe "a key update"
+        $ forM_
+            [ cipher13_AES_128_GCM_SHA256
+            , cipher13_AES_256_GCM_SHA384
+            , cipher13_CHACHA20_POLY1305_SHA256
+            ]
+        $ \cipher ->
+            it ("keeps 1-RTT packets readable both ways with " ++ show cipher) $ do
+                (clientConn, serverConn) <- makeConnections serverConf Version1
+                let n = if cipher == cipher13_AES_256_GCM_SHA384 then 48 else 32
+                    sec =
+                        ( ClientTrafficSecret $ BA.convert $ BS.replicate n 1
+                        , ServerTrafficSecret $ BA.convert $ BS.replicate n 2
+                        )
+                forM_ [clientConn, serverConn] $ \conn -> do
+                    setCipher conn RTT1Level cipher
+                    initializeCoder1RTT conn sec
+                -- Generations 0 to 3, two packets each way in each.
+                forM_ [0 .. 3] $ \gen -> do
+                    when (gen > 0) $ mapM_ keyUpdate [clientConn, serverConn]
+                    forM_ [(serverConn, clientConn), (clientConn, serverConn)] $
+                        \(sender, recver) -> forM_ [1, 2] $ \i -> do
+                            let pn = gen * 2 + i
+                            crypt <- shortPacket sender pn
+                            mplain <- decryptCrypt recver crypt RTT1Level
+                            plainPacketNumber <$> mplain `shouldBe` Just pn
+                            -- The other phase has other keys.
+                            (phase, _) <- getCurrentKeyPhase recver
+                            other <- getCoder recver RTT1Level $ not phase
+                            protector <- getProtector recver RTT1Level
+                            decryptCryptWithKeys recver crypt RTT1Level (other, protector)
+                                `shouldReturn` Nothing
     describe "packets waiting for their keys" $ do
         let withPacket = do
                 (clientConn, serverConn) <- makeConnections serverConf Version1
@@ -272,6 +308,23 @@ packetWith sender hdr frames = do
     let ppkt = PlainPacket hdr $ Plain (Flags 0) 0 frames 0
     BS.createAndTrim 4096 $ \buf ->
         fst <$> encodePlainPacket sender (SizedBuffer buf 2048) ppkt Nothing
+
+-- | Move to the next key phase, as "Network.QUIC.Receiver" does when the
+--   peer's phase changes, preparing the keys of the one after.
+keyUpdate :: Connection -> IO ()
+keyUpdate conn = do
+    (phase, _) <- getCurrentKeyPhase conn
+    setCurrentKeyPhase conn (not phase) 0
+    updateCoder1RTT conn phase
+
+-- | A 1-RTT packet carrying a PING, in the sender's current key phase.
+shortPacket :: Connection -> PacketNumber -> IO Crypt
+shortPacket sender pn = do
+    let ppkt = PlainPacket (Short $ toCID "01234567") $ Plain (Flags 0) pn [Ping] 0
+    bin <- BS.createAndTrim 4096 $ \buf ->
+        fst <$> encodePlainPacket sender (SizedBuffer buf 2048) ppkt Nothing
+    (PacketIC (CryptPacket _ crypt) _ _, _) <- decodePacket bin True
+    return crypt
 
 processHandshake :: Connection -> ByteString -> IO ()
 processHandshake conn bin = do

@@ -14,6 +14,8 @@ module Network.QUIC.Crypto.Nite (
     makeNiteEncrypt,
     makeNiteDecrypt,
     makeNiteProtector,
+    GcmMask,
+    newGcmMask,
     makeGcmEncrypt,
     makeGcmDecrypt,
 ) where
@@ -359,23 +361,32 @@ gcmKeySize cipher
     | cipher == cipher13_AES_256_GCM_SHA384 = Just 32
     | otherwise = Nothing
 
--- | The encryption side, with the mask.  The two extra actions are the
--- 'Protector' halves: they and the encryption share the buffer the mask is
--- written to and the address the sample is taken from.  The buffer is a
--- 'ForeignPtr' and is held only across the reader handed to 'WithMask', so
--- the collector frees it with the coder.
-makeGcmEncrypt
-    :: Cipher
-    -> Key
-    -> IV
-    -> Key
-    -> IO (Maybe (NiteEncrypt, Buffer -> IO (), WithMask))
-makeGcmEncrypt cipher (Key key) iv (Key hpkey) = case gcmKeySize cipher of
+-- | The header protection half of the AES-GCM encryption: the buffer the
+-- mask is written to, the address the sample is taken from, and the header
+-- protection key.  A key update keeps it, since that key does not change.
+data GcmMask = GcmMask (IORef Buffer) (ForeignPtr Word8) GCM.HeaderKey
+
+-- | The 'GcmMask' for a header protection key, with the two 'Protector'
+-- halves reading it.  The buffer is a 'ForeignPtr' and is held only across
+-- the reader handed to 'WithMask', so the collector frees it with the coder.
+newGcmMask :: Cipher -> Key -> IO (Maybe (GcmMask, Buffer -> IO (), WithMask))
+newGcmMask cipher (Key hpkey) = case (gcmKeySize cipher, mhk) of
+    (Just _, Just hk) -> do
+        ref <- newIORef nullPtr
+        maskfp <- mallocForeignPtrBytes 16
+        let gcmWithMask act = withForeignPtr maskfp act >> return True
+        return $ Just (GcmMask ref maskfp hk, writeIORef ref, gcmWithMask)
+    _ -> return Nothing
+  where
+    mhk = maybeCryptoError $ GCM.newHeaderKey hpkey
+
+-- | The encryption side, writing the mask of each packet to the 'GcmMask'
+-- in the same call.
+makeGcmEncrypt :: Cipher -> GcmMask -> Key -> IV -> IO (Maybe NiteEncrypt)
+makeGcmEncrypt cipher (GcmMask ref maskfp hk) (Key key) iv = case gcmKeySize cipher of
     Nothing -> return Nothing
-    Just _ -> case (mctx, mhk) of
-        (Just ctx, Just hk) -> do
-            ref <- newIORef nullPtr
-            maskfp <- mallocForeignPtrBytes 16
+    Just _ -> case mctx of
+        Just ctx -> do
             ivfp <- mallocForeignPtrBytes 12
             noncefp <- mallocForeignPtrBytes 12
             let IV ivbs = iv
@@ -399,12 +410,10 @@ makeGcmEncrypt cipher (Key key) iv (Key hpkey) = case gcmKeySize cipher of
                                 dst
                                 maskBuf
                     return $ if ok then BS.length plaintext + 16 else -1
-                gcmWithMask act = withForeignPtr maskfp act >> return True
-            return $ Just (enc, writeIORef ref, gcmWithMask)
+            return $ Just enc
         _ -> return Nothing
   where
     mctx = maybeCryptoError $ GCM.newContext key
-    mhk = maybeCryptoError $ GCM.newHeaderKey hpkey
 
 -- | The decryption side.  There is no mask here: the receiver takes its
 -- sample from the packet it was given, before anything is decrypted.
