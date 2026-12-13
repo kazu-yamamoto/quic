@@ -140,6 +140,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#323](https://github.com/kazu-yamamoto/quic/pull/323)
 * Let a connection start a key update
   [#324](https://github.com/kazu-yamamoto/quic/pull/324)
+* Bound out-of-order data by the receive window, fragments charged
+  [#326](https://github.com/kazu-yamamoto/quic/pull/326)
 
 ## 0.3.26
 
