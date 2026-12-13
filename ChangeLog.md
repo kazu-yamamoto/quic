@@ -142,6 +142,8 @@ tls 2.7.
   [#324](https://github.com/kazu-yamamoto/quic/pull/324)
 * Bound out-of-order data by the receive window, fragments charged
   [#326](https://github.com/kazu-yamamoto/quic/pull/326)
+* Take time-manager 0.5.3 and tls 2.7.0 from Hackage
+  [#328](https://github.com/kazu-yamamoto/quic/pull/328)
 
 ## 0.3.28
 
