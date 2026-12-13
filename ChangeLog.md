@@ -136,6 +136,8 @@ tls 2.7.  The security fixes of 0.3.26 are included.
   [#319](https://github.com/kazu-yamamoto/quic/pull/319)
 * Keep the header protection mask right after a key update
   [#321](https://github.com/kazu-yamamoto/quic/pull/321)
+* Run the end-to-end tests for each cipher suite
+  [#323](https://github.com/kazu-yamamoto/quic/pull/323)
 
 ## 0.3.26
 
