@@ -8,13 +8,19 @@ module Network.QUIC.Stream.Reass (
     putRxCryptoData,
     FlowCntl (..),
     tryReassemble,
+    reassCost,
+    dropReass,
 ) where
 
 import Control.Concurrent.STM
 import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Sequence (Seq, ViewL (..), ViewR (..), viewl, viewr, (><), (|>))
+import qualified Data.Sequence as Seq
+import Network.Control (RxFlow (..))
 
+import {-# SOURCE #-} Network.QUIC.Connection.Types (connReassCost, flowRx)
 import Network.QUIC.Imports
 import Network.QUIC.Stream.Misc
 import Network.QUIC.Stream.Queue
@@ -97,7 +103,7 @@ takeRecvStreamQwithSize strm siz0 = do
 data FlowCntl
     = -- | Past the octets the peer is allowed to have outstanding.
       OverLimit
-    | -- | Past the number of separate pieces we will hold for one stream.
+    | -- | Past what we will hold out of order, as 'reassCost' charges it.
       TooFragmented
     | -- | Nothing that had not been delivered or held already.
       Duplicated
@@ -108,14 +114,24 @@ data FlowCntl
 putRxStreamData :: Stream -> RxStreamData -> IO FlowCntl
 putRxStreamData s rx@(RxStreamData _ off len _) = do
     lim <- getRxMaxStreamData s
-    if len + off > lim
+    if fromIntegral len + off > lim
         then return OverLimit
         else do
-            tryReassemble s rx put putFin
+            let conn = streamConnection s
+            win <- rxfBufSize <$> readIORef (streamFlowRx s)
+            cwin <- rxfBufSize <$> readIORef (flowRx conn)
+            tryReassemble
+                (capOf win)
+                (Just (connReassCost conn, capOf cwin))
+                s
+                rx
+                put
+                putFin
   where
+    capOf w = reassWindowFactor * fromIntegral w
     put "" = return ()
     put d = do
-        addRxStreamData s $ BS.length d
+        addRxStreamData s $ len64 d
         putRecvStreamQ s d
     putFin = putRecvStreamQ s ""
 
@@ -132,62 +148,128 @@ putRxCryptoData
     :: Stream -> Int -> RxStreamData -> (StreamData -> IO ()) -> IO FlowCntl
 putRxCryptoData s lim rx@(RxStreamData _ off len _) put = do
     StreamState off0 _ <- readIORef $ streamStateRx s
-    if off + len > off0 + lim
+    if off + fromIntegral len > off0 + fromIntegral lim
         then return OverLimit
-        else tryReassemble s rx put (return ())
+        else tryReassemble (reassWindowFactor * lim) Nothing s rx put (return ())
 
--- | Take the octets of a fragment which are neither delivered nor held,
+-- | Take the octets of a frame which are neither delivered nor held,
 --   deliver whatever that makes contiguous, and say how many were new.
 --
 -- What is held is kept disjoint, so a copy sent again with other boundaries
 -- -- a retransmission, or a CRYPTO flight repacketized after a PTO -- adds
--- exactly what it brings, and the count of pieces held is the true one.
+-- exactly what it brings.  It is also kept joined, so the fragments held
+-- are the gaps, however many frames filled them.
+--
+-- What it holds may cost at most @cap@, and, with a connection's total and
+-- its cap, the total may not go past that either.
 tryReassemble
-    :: Stream -> RxStreamData -> (StreamData -> IO ()) -> IO () -> IO FlowCntl
-tryReassemble Stream{..} (RxStreamData dat off len fin) put putFin = do
+    :: Int
+    -> Maybe (IORef Int, Int)
+    -> Stream
+    -> RxStreamData
+    -> (StreamData -> IO ())
+    -> IO ()
+    -> IO FlowCntl
+tryReassemble cap mtotal Stream{..} (RxStreamData dat off len fin) put putFin = do
     StreamState off0 fin0 <- readIORef streamStateRx
-    Reass held mfin <- readIORef streamReass
-    let new = uncovered held (max off off0) $ BS.drop (off0 - off) dat
+    r0@(Reass held mfin bytes _) <- readIORef streamReass
+    -- What is behind the point reached, which is at most all of it.
+    let behind = fromIntegral $ min (len64 dat) $ max 0 (off0 - off)
+        new = uncovered held (max off off0) $ BS.drop behind dat
         newLen = sum $ map (BS.length . snd) new
         -- 'streamFin' is set by the first FIN, or when we stop receiving.
         finNew = fin && not fin0
-        mfin1 = if finNew then Just (off + len) else mfin
-        (ready, held1, off1) = deliverable off0 $ foldr (uncurry Map.insert) held new
+        mfin1 = if finNew then Just (off + fromIntegral len) else mfin
+        (ready, held1, off1)
+            -- In order with nothing held, the common case: no Map at all.
+            | Map.null held && off == off0 =
+                ([dat | not (BS.null dat)], held, off0 + len64 dat)
+            | otherwise = deliverable off0 $ foldr (uncurry insertFrag) held new
         done = mfin1 == Just off1
+        r1 =
+            r0
+                { reassFrags = held1
+                , reassFin = if done then Nothing else mfin1
+                , reassBytes = bytes + newLen - sum (map BS.length ready)
+                }
+        delta = reassCost r1 - reassCost r0
+    total0 <- maybe (return 0) (readIORef . fst) mtotal
     if
         | newLen == 0 && not finNew -> return Duplicated
-        | Map.size held1 > maxReassFragments -> return TooFragmented
+        | reassCost r1 > cap -> return TooFragmented
+        | Just (_, tcap) <- mtotal
+        , delta > 0 && total0 + delta > tcap ->
+            return TooFragmented
         | otherwise -> do
-            writeIORef streamReass $ Reass held1 $ if done then Nothing else mfin1
+            -- Against 'dropReass' from the application's thread: once the
+            -- stream is gone, what it holds is not counted any more.
+            counted <- atomicModifyIORef' streamReass $ \cur ->
+                if reassGone cur then (cur, False) else (r1, True)
+            case mtotal of
+                Just (total, _) | counted && delta /= 0 -> atomicModifyIORef'' total (+ delta)
+                _ -> return ()
             atomicModifyIORef'' streamStateRx $ \(StreamState _ f) ->
                 StreamState off1 (f || fin)
             mapM_ put ready
             when done putFin
             return $ Reassembled newLen
 
--- | The parts of the octets at an offset which no held piece covers.
-uncovered
-    :: Map Offset StreamData -> Offset -> StreamData -> [(Offset, StreamData)]
+-- | What holding the fragments costs: their octets, and 'reassFragmentCost'
+--   for each.
+reassCost :: Reass -> Int
+reassCost r = reassBytes r + reassFragmentCost * Map.size (reassFrags r)
+
+-- | Forget what a stream holds, and take it out of the connection's total.
+dropReass :: Stream -> IO ()
+dropReass Stream{..} = do
+    c <- atomicModifyIORef' streamReass $ \r ->
+        (emptyReass{reassGone = True}, if reassGone r then 0 else reassCost r)
+    when (c > 0) $
+        atomicModifyIORef'' (connReassCost streamConnection) (subtract c)
+
+-- | The parts of the octets at an offset which no held fragment covers.
+uncovered :: Map Offset Frag -> Offset -> StreamData -> [(Offset, StreamData)]
 uncovered held = go
   where
     go s d
         | BS.null d = []
-        | Just (k, v) <- Map.lookupLE s held
-        , k + BS.length v > s =
-            let e = k + BS.length v in go e $ BS.drop (e - s) d
+        | Just (_, Frag e _) <- Map.lookupLE s held
+        , e > s =
+            -- Less than the held fragment, so an Int.
+            go e $ BS.drop (fromIntegral (e - s)) d
         | Just (k, _) <- Map.lookupGT s held
-        , k < s + BS.length d =
-            let (d1, d2) = BS.splitAt (k - s) d in (s, d1) : go k d2
+        , k < s + len64 d =
+            let (d1, d2) = BS.splitAt (fromIntegral (k - s)) d in (s, d1) : go k d2
         | otherwise = [(s, d)]
 
--- | The pieces which follow on from an offset, without a gap.
+-- | Hold octets no fragment covers, joined to the fragments they touch.
+insertFrag :: Offset -> StreamData -> Map Offset Frag -> Map Offset Frag
+insertFrag s d m0 = Map.insert s1 (Frag e2 ds2) m2
+  where
+    e = s + len64 d
+    (s1, ds1) = case Map.lookupLT s m0 of
+        Just (k, Frag e0 ds) | e0 == s -> (k, joinChunks ds $ Seq.singleton d)
+        _ -> (s, Seq.singleton d)
+    (e2, ds2, m2) = case Map.lookup e m0 of
+        Just (Frag e' ds) -> (e', joinChunks ds1 ds, Map.delete e m0)
+        Nothing -> (e, ds1, m0)
+
+-- | Two sequences of chunks one after the other, copying the two that meet
+--   into one if either is small.
+joinChunks :: Seq StreamData -> Seq StreamData -> Seq StreamData
+joinChunks xs ys = case (viewr xs, viewl ys) of
+    (xs' :> x, y :< ys')
+        | BS.length x < minReassChunk || BS.length y < minReassChunk ->
+            (xs' |> (x <> y)) >< ys'
+    _ -> xs >< ys
+
+-- | The fragment which starts at an offset, if any: being joined to all it
+--   touches, it is all that can be delivered.
 deliverable
-    :: Offset
-    -> Map Offset StreamData
-    -> ([StreamData], Map Offset StreamData, Offset)
+    :: Offset -> Map Offset Frag -> ([StreamData], Map Offset Frag, Offset)
 deliverable o m = case Map.minViewWithKey m of
-    Just ((k, d), m')
-        | k == o ->
-            let (ds, m'', o') = deliverable (o + BS.length d) m'
-             in (d : ds, m'', o')
+    Just ((k, Frag e ds), m') | k == o -> (toList ds, m', e)
     _ -> ([], m, o)
+
+len64 :: StreamData -> Offset
+len64 = fromIntegral . BS.length
