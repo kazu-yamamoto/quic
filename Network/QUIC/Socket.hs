@@ -93,11 +93,14 @@ resolveServer host port =
 -- its socket is still open.  It can still send, which is what the
 -- CONNECTION_CLOSE sweep in Network.QUIC.Server.Run relies on.
 --
--- macOS and the BSDs, SO_REUSEADDR alone: the second bind is refused with
--- "Address already in use" and the successor cannot start at all.  With
--- SO_REUSEPORT the second bind succeeds, and the socket bound *first* keeps
--- receiving everything until it is closed, at which point the other takes
--- over with nothing lost in between.
+-- macOS, SO_REUSEADDR alone: the second bind is refused with "Address
+-- already in use" and the successor cannot start at all.  With SO_REUSEPORT
+-- the second bind succeeds, and which socket receives depends on the
+-- address bound.  For a wildcard address (0.0.0.0, ::), the socket bound
+-- *first* keeps receiving everything until it is closed, at which point
+-- the other takes over with nothing lost in between.  For a specific
+-- address, the socket bound last receives everything, as on Linux.  The
+-- BSDs are expected to be the same but have not been measured.
 --
 -- SO_REUSEPORT is deliberately not set on Linux, where it means something
 -- else: the kernel load balances datagrams between the two sockets by a hash

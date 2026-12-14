@@ -193,8 +193,9 @@ waitStopped conf dispatch = do
 -- there to answer.
 --
 -- Hearing the peers is another matter: once the successor has the port, on
--- Linux it is the successor that receives.  See Note [Binding the same port
--- twice].  Sending still works, which is what this relies on.
+-- Linux, and on macOS for a specific address, it is the successor that
+-- receives.  See Note [Binding the same port twice].  Sending still works,
+-- which is what this relies on.
 
 -- | Telling every connection to stop, and waiting until none is left.
 --
