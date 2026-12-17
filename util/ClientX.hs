@@ -12,10 +12,8 @@ module ClientX (
 import Control.Concurrent
 import Control.Concurrent.STM
 import qualified Control.Exception as E
-import Control.Monad
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import Data.IORef
 import Network.ByteOrder
 import System.IO
 import System.IO.Error (isEOFError)
@@ -30,7 +28,6 @@ data Misc = Misc
     , miscDebug :: String -> IO ()
     , miscShow :: ByteString -> IO ()
     , miscCheckClose :: IO Bool
-    , miscH3NegoDone :: IORef Bool
     , miscInteractive :: Bool
     }
 
@@ -59,20 +56,18 @@ clientHQ' n0 misc@Misc{..} conn path = loop n0
         shutdownStream s
         consume misc s
 
+-- | Called once per connection: its control and QPACK streams first.
 clientH3 :: Int -> Cli
 clientH3 n0 misc paths conn = do
-    done <- readIORef $ miscH3NegoDone misc
-    unless done $ do
-        s2 <- unidirectionalStream conn
-        s6 <- unidirectionalStream conn
-        s10 <- unidirectionalStream conn
-        -- 0: control, 4 settings
-        sendStream s2 (BS.pack [0, 4, 8, 1, 80, 0, 6, 128, 0, 128, 0])
-        -- 2: from encoder to decoder
-        sendStream s6 (BS.pack [2])
-        -- 3: from decoder to encoder
-        sendStream s10 (BS.pack [3])
-        writeIORef (miscH3NegoDone misc) True
+    s2 <- unidirectionalStream conn
+    s6 <- unidirectionalStream conn
+    s10 <- unidirectionalStream conn
+    -- 0: control, 4 settings
+    sendStream s2 (BS.pack [0, 4, 8, 1, 80, 0, 6, 128, 0, 128, 0])
+    -- 2: from encoder to decoder
+    sendStream s6 (BS.pack [2])
+    -- 3: from decoder to encoder
+    sendStream s10 (BS.pack [3])
     if miscInteractive misc then console paths go conn else go
   where
     go = runAll $ map (clientH3' n0 misc conn) paths

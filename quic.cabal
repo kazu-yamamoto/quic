@@ -176,13 +176,11 @@ executable quic-server
     ghc-options:        -Wall -threaded -rtsopts
     build-depends:
         base >=4.9 && <5,
-        base16-bytestring,
         bytestring,
-        filepath,
         http2,
         network-byte-order,
         quic,
-        time-manager,
+        time-manager >=0.5.3 && <0.6,
         tls,
         tls-session-manager >=0.1.5 && <0.2
 
@@ -211,14 +209,12 @@ executable quic-client
     ghc-options:        -Wall -threaded -rtsopts
     build-depends:
         base >=4.9 && <5,
-        base16-bytestring,
         bytestring,
-        filepath,
         http2,
         network-byte-order,
         quic,
         stm,
-        time-manager,
+        time-manager >=0.5.3 && <0.6,
         tls,
         unix-time
 
