@@ -39,30 +39,31 @@ spec = do
             answers `shouldSatisfy` all (== Reassembled 1200)
         it "forgets what a stream held once it is gone" $ do
             strm <- scratchStream serverConf
-            let conn = streamConnection strm
+            let sess = streamSession strm
             mapM_ (\i -> putFrag strm (i * 2 + 1) (i * 2 + 2) False) [1 .. 100]
-            readIORef (connReassCost conn) `shouldReturn` 100 * (reassFragmentCost + 1)
+            readIORef (reassCostTotal sess) `shouldReturn` 100 * (reassFragmentCost + 1)
             dropReass strm
-            readIORef (connReassCost conn) `shouldReturn` 0
+            readIORef (reassCostTotal sess) `shouldReturn` 0
             -- Taken after that, but no longer counted.
             putFrag strm 1001 1002 False `shouldReturn` Reassembled 1
-            readIORef (connReassCost conn) `shouldReturn` 0
+            readIORef (reassCostTotal sess) `shouldReturn` 0
         it "refuses to hold the streams of a connection past twice its window" $ do
             (conn, _) <- makeConnections serverConf Version1
-            cwin <- rxfBufSize <$> readIORef (flowRx conn)
+            let sess = toSession conn
+            cwin <- rxfBufSize <$> readIORef (flowRx sess)
             let streams = fromIntegral cwin `div` fromIntegral scratchWindow + 1
                 fill sid = do
-                    strm <- newStream conn sid scratchWindow scratchWindow
+                    strm <- newStream sess sid scratchWindow scratchWindow
                     mapM
                         (\n -> putRxStreamData strm $ RxStreamData "x" (n * 2 + 1) 1 False)
                         [1 .. scatteredMax]
             answers <- concat <$> mapM fill [0, 4 .. (streams - 1) * 4]
             -- Each stream alone is within its own limit.
-            total <- readIORef (connReassCost conn)
+            total <- readIORef (reassCostTotal sess)
             total `shouldSatisfy` (<= reassWindowFactor * fromIntegral cwin)
             filter (== TooFragmented) answers `shouldSatisfy` (not . null)
             -- Data in order is still taken.
-            strm <- newStream conn 1000 scratchWindow scratchWindow
+            strm <- newStream sess 1000 scratchWindow scratchWindow
             putFrag strm 0 10 False `shouldReturn` Reassembled 10
         -- One lost packet leaves one gap, however many frames follow it.
         it "holds the frames behind a gap as one fragment" $ do
@@ -73,7 +74,7 @@ spec = do
             putFrag strm 0 100 False `shouldReturn` Reassembled 100
             takeRecvStreamQwithSize strm 1000000 `shouldReturn` octets 0 (n * 100 + 100)
             -- Nothing held, nothing charged.
-            readIORef (connReassCost $ streamConnection strm) `shouldReturn` 0
+            readIORef (reassCostTotal $ streamSession strm) `shouldReturn` 0
         it "holds one-octet frames behind a gap" $ do
             strm <- scratchStream serverConf
             let n = 8192
@@ -81,7 +82,7 @@ spec = do
             answers `shouldSatisfy` all (== Reassembled 1)
             putFrag strm 0 1 False `shouldReturn` Reassembled 1
             takeRecvStreamQwithSize strm 1000000 `shouldReturn` octets 0 (n + 1)
-            readIORef (connReassCost $ streamConnection strm) `shouldReturn` 0
+            readIORef (reassCostTotal $ streamSession strm) `shouldReturn` 0
         it "keeps taking fragments it can deliver" $ do
             strm <- scratchStream serverConf
             -- In order, so each one goes straight out and nothing is held.
@@ -131,7 +132,16 @@ putFrag strm s e fin =
 scratchStream :: ServerConfig -> IO Stream
 scratchStream serverConf = do
     (conn, _) <- makeConnections serverConf Version1
-    newStream (toSession conn) 0 1000000 1000000
+    newStream (toSession conn) 0 scratchWindow scratchWindow
+
+scratchWindow :: Int64
+scratchWindow = 1000000
+
+-- | How many scattered one-octet fragments a scratch stream may hold.
+scatteredMax :: Int64
+scatteredMax =
+    fromIntegral $
+        reassWindowFactor * fromIntegral scratchWindow `div` (reassFragmentCost + 1)
 
 isReassembled :: FlowCntl -> Bool
 isReassembled (Reassembled _) = True
