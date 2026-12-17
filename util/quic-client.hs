@@ -11,7 +11,6 @@ import Control.Monad
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import Data.IORef
 import Data.UnixTime
 import Data.Word
 import Foreign.C.Types
@@ -19,6 +18,7 @@ import Network.TLS.QUIC
 import System.Console.GetOpt
 import System.Environment
 import System.Exit
+import System.IO (hPutStrLn, stderr)
 import Text.Printf
 
 import ClientX
@@ -104,7 +104,7 @@ options =
         ['g']
         ["groups"]
         (ReqArg (\gs o -> Right o{optGroups = Just gs}) "<groups>")
-        "specify groups"
+        "groups for key exchange"
     , Option
         ['e']
         ["validate"]
@@ -118,7 +118,7 @@ options =
     , Option
         ['s']
         ["packet-size"]
-        (ReqArg (numArg "packet size" $ \n o -> o{optPacketSize = Just n}) "<size>")
+        (ReqArg (positiveArg "packet size" $ \n o -> o{optPacketSize = Just n}) "<size>")
         "specify QUIC packet size (UDP payload size)"
     , Option
         ['i']
@@ -178,10 +178,10 @@ options =
     , Option
         ['n']
         ["number-of-requests"]
-        (ReqArg (numArg "number of requests" $ \n o -> o{optNumOfReqs = n}) "<n>")
+        (ReqArg (positiveArg "number of requests" $ \n o -> o{optNumOfReqs = n}) "<n>")
         "specify the number of requests"
     , Option
-        ['m']
+        ['u']
         ["use-connected-socket"]
         (NoArg (\o -> Right o{optSockConnected = True}))
         "use connected sockets instead of unconnected sockets"
@@ -199,7 +199,7 @@ clientOpts :: [String] -> IO (Options, [String])
 clientOpts = parseOpts usage options defaultOptions
 
 main :: IO ()
-main = reportingIOErrors $ do
+main = reportingErrors quicErrors $ do
     args <- getArgs
     (opts@Options{..}, ips) <- clientOpts args
     (host, port, paths) <- case ips of
@@ -253,7 +253,6 @@ main = reportingIOErrors $ do
         showContent
             | optShow = C8.putStrLn
             | otherwise = \_ -> return ()
-    h3NegoDone <- newIORef False
     let misc =
             Misc
                 { miscAuthority = host
@@ -264,7 +263,6 @@ main = reportingIOErrors $ do
                     atomically $
                         (True <$ takeTMVar closed)
                             `orElse` (False <$ (readTVar expired >>= check))
-                , miscH3NegoDone = h3NegoDone
                 , miscInteractive = optInteractive
                 }
     interrupted <- newTVarIO False
@@ -430,10 +428,10 @@ runOrGiveUp giveUp cc client = do
     case r of
         Right x -> return x
         Left TimedOut -> do
-            putStrLn "Gave up: timeout"
+            hPutStrLn stderr "Gave up: timeout"
             exitWith $ ExitFailure 124
         Left Interrupted -> do
-            putStrLn "Gave up: interrupted"
+            hPutStrLn stderr "Gave up: interrupted"
             exitWith $ ExitFailure 130
 
 printThroughput :: UnixTime -> UnixTime -> ConnectionStats -> IO ()

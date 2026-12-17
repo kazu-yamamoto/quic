@@ -16,7 +16,7 @@ import Network.QUIC.Internal
 serverHQ :: Connection -> IO ()
 serverHQ conn = connDebugLog conn "Connection terminated" `onE` body
   where
-    body = accepting conn $ \s -> do
+    body = serving conn $ \s -> do
         consume conn s
         let sid = streamId s
         when (isClientInitiatedBidirectional sid) $ do
@@ -57,7 +57,7 @@ serverH3 conn =
 serverPF :: Connection -> IO ()
 serverPF conn =
     connDebugLog conn "Connection terminated"
-        `onE` accepting
+        `onE` serving
             conn
             ( \s ->
                 when (isClientInitiatedBidirectional $ streamId s) $ do
@@ -74,6 +74,14 @@ serverPF conn =
         | otherwise = do
             sendStream s bs1024
             loop s (n - 1024)
+
+-- | Serving each stream in a thread of its own, so that a stream which
+--   does not end does not hold up the others or the stop.  Told to stop,
+--   the streams accepted are served first.
+serving :: Connection -> (Stream -> IO ()) -> IO ()
+serving conn act = T.withThreadManager 1000000 $ \mgr -> do
+    accepting conn $ T.forkManaged mgr "stream" . quietOnClose . act
+    T.waitUntilAllGone mgr
 
 -- | Accepting streams until the server is told to stop, which ends the
 --   connection once what was accepted is done.
