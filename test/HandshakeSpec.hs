@@ -212,13 +212,14 @@ spec = do
                 C.run testClientConfig (\_ -> threadDelay 1000000)
                     `shouldThrow` frameEncodingErrorSent
         it
-            "MUST send TRANSPORT_PARAMETER_ERROR on retry_source_connection_id without a Retry [Transport 7.3]" $ do
-            let withRetrySrc p = p{retrySourceConnectionId = Just $ toCID "\x01\x02\x03\x04"}
-                sc = sc0{scHooks = (scHooks sc0){onTransportParametersCreated = withRetrySrc}}
-            E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 2000000) killThread $ \_ -> do
-                waitS
-                C.run testClientConfig (\_ -> threadDelay 1000000)
-                    `shouldThrow` transportParameterErrorSent
+            "MUST send TRANSPORT_PARAMETER_ERROR on retry_source_connection_id without a Retry [Transport 7.3]"
+            $ do
+                let withRetrySrc p = p{retrySourceConnectionId = Just $ toCID "\x01\x02\x03\x04"}
+                    sc = sc0{scHooks = (scHooks sc0){onTransportParametersCreated = withRetrySrc}}
+                E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 2000000) killThread $ \_ -> do
+                    waitS
+                    C.run testClientConfig (\_ -> threadDelay 1000000)
+                        `shouldThrow` transportParameterErrorSent
         it "takes a repeated HANDSHAKE_DONE once" $ do
             let sc = sc0{scHooks = (scHooks sc0){onPlainCreated = doubleHandshakeDone}}
             count <- newIORef (0 :: Int)
@@ -428,56 +429,92 @@ spec = do
             it ("does 0-RTT with " ++ show c) $
                 testHandshake2 cc sc0{scUse0RTT = True} waitS (FullHandshake, RTT0) True
             it ("updates the keys both ways with " ++ show c) $
-                testEchoWith 3000000 True cc sc0 waitS c
+                testKeyUpdates cc sc0 waitS c
 
 -- | The client sends enough for many packets each way, the server echoes
 --   it back, and both ends must have agreed on the cipher suite.
 testEcho :: ClientConfig -> ServerConfig -> IO () -> TLS.Cipher -> IO ()
-testEcho = testEchoWith 300000 False
-
--- | 'testEcho' with @n@ octets, and, if asked, both ends starting key
---   updates as often as they may while it runs, at least twice each.
-testEchoWith
-    :: Int -> Bool -> ClientConfig -> ServerConfig -> IO () -> TLS.Cipher -> IO ()
-testEchoWith n updates cc sc waitS c = do
+testEcho cc sc waitS c = do
     mvar <- newEmptyMVar
     E.bracket (forkIO $ server mvar) killThread $ \_ -> client mvar
   where
-    content = BS.pack $ take n $ cycle [0 .. 250]
+    content = BS.pack $ take 300000 $ cycle [0 .. 250]
     client mvar = do
         waitS
         C.run cc $ \conn -> do
             waitEstablished conn
             cipher <$> getConnectionInfo conn `shouldReturn` c
-            updating conn $ do
-                s <- stream conn
-                sendStream s content
-                shutdownStream s
-                recvAll s `shouldReturn` content
+            s <- stream conn
+            sendStream s content
+            shutdownStream s
+            recvAllOf s `shouldReturn` content
             putMVar mvar ()
     -- The server holds the connection until the client has it all back.
     server mvar = S.run sc $ \conn -> do
         cipher <$> getConnectionInfo conn `shouldReturn` c
-        updating conn $ do
+        s <- acceptStream conn
+        recvAllOf s >>= sendStream s
+        closeStream s
+        takeMVar mvar
+
+-- | Both ends keep starting key updates while the client sends and the
+--   server echoes; the client sends until each end has made two, however
+--   fast or slow the run is, and must get all of it back.
+testKeyUpdates :: ClientConfig -> ServerConfig -> IO () -> TLS.Cipher -> IO ()
+testKeyUpdates cc sc waitS c = do
+    mvar <- newEmptyMVar
+    cref <- newIORef (0 :: Int)
+    sref <- newIORef (0 :: Int)
+    r <-
+        Timeout.timeout 30000000 $
+            E.bracket (forkIO $ server mvar sref) killThread $ \_ ->
+                client mvar cref sref
+    counts <- (,) <$> readIORef cref <*> readIORef sref
+    (r, counts) `shouldSatisfy` \(x, (n, m)) -> x == Just () && n >= 2 && m >= 2
+  where
+    chunk = BS.pack $ take 100000 $ cycle [0 .. 250]
+    client mvar cref sref = do
+        waitS
+        C.run cc $ \conn -> do
+            waitEstablished conn
+            cipher <$> getConnectionInfo conn `shouldReturn` c
+            updating conn cref $ do
+                s <- stream conn
+                let enough = (&&) <$> twice cref <*> twice sref
+                    send n = do
+                        sendStream s chunk
+                        done <- enough
+                        if done then shutdownStream s >> return n else send (n + 1)
+                withAsync (send (1 :: Int)) $ \a -> do
+                    got <- recvAllOf s
+                    n <- wait a
+                    got `shouldBe` BS.concat (replicate n chunk)
+            putMVar mvar ()
+    -- The server holds the connection until the client has it all back.
+    server mvar sref = S.run sc $ \conn -> do
+        cipher <$> getConnectionInfo conn `shouldReturn` c
+        updating conn sref $ do
             s <- acceptStream conn
-            recvAll s >>= sendStream s
+            let echo = do
+                    bs <- recvStream s 65536
+                    unless (BS.null bs) $ sendStream s bs >> echo
+            echo
             closeStream s
         takeMVar mvar
-    updating conn body
-        | not updates = body
-        | otherwise = do
-            ref <- newIORef (0 :: Int)
-            let update = forever $ do
-                    ok <- initiateKeyUpdate conn
-                    when ok $ modifyIORef' ref (+ 1)
-                    threadDelay 1000
-            withAsync update $ \_ -> body
-            readIORef ref >>= (`shouldSatisfy` (>= 2))
-    recvAll s = BS.concat <$> go
-      where
-        go = do
-            bs <- recvStream s 65536
-            if BS.null bs then return [] else (bs :) <$> go
+    twice ref = (>= 2) <$> readIORef ref
+    updating conn ref body = do
+        let update = forever $ do
+                ok <- initiateKeyUpdate conn
+                when ok $ modifyIORef' ref (+ 1)
+                threadDelay 1000
+        withAsync update $ \_ -> body
+
+recvAllOf :: Stream -> IO BS.ByteString
+recvAllOf s = BS.concat <$> go
+  where
+    go = do
+        bs <- recvStream s 65536
+        if BS.null bs then return [] else (bs :) <$> go
 
 -- | Datagrams larger than the server's receive buffer, to the test server.
 sendOversized :: Int -> IO ()
