@@ -147,7 +147,6 @@ library
         network-byte-order >=0.1.7 && <0.2,
         network-control >=0.2 && <0.3,
         ram,
-        random >=1.2 && <1.4,
         stm >=2.5 && <2.6,
         time-manager >=0.5.3 && <0.6,
         tls >=2.7 && <2.8,

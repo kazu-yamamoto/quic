@@ -1,5 +1,3 @@
-{-# LANGUAGE CPP #-}
-
 module Network.QUIC.Packet.Encode (
     --    encodePacket
     encodeVersionNegotiationPacket,
@@ -11,14 +9,8 @@ module Network.QUIC.Packet.Encode (
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Short as Short
-import Foreign.Marshal.Alloc (allocaBytes)
-import System.Random (getStdRandom, randomRIO)
-#if MIN_VERSION_random(1,3,0)
-import System.Random (uniformByteString)
-#else
-import System.Random (genByteString)
-#endif
 import Foreign.ForeignPtr
+import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Ptr
 import Foreign.Storable (peek)
 
@@ -412,12 +404,8 @@ mkBS ptr siz = do
 -- The caller chooses the size with 'statelessResetSizeFor'.
 makeStatelessReset :: Int -> StatelessResetToken -> IO ByteString
 makeStatelessReset siz srt = do
-    r <- randomRIO (0, 255)
+    r <- getRandomOneByte
     let flag = 0x40 .|. (r .&. 0x3f)
         bodySize = siz - 1 - 16
-#if MIN_VERSION_random(1,3,0)
-    body <- getStdRandom $ uniformByteString bodySize
-#else
-    body <- getStdRandom $ genByteString bodySize
-#endif
+    body <- getRandomBytesBS bodySize
     return $ BS.concat [BS.singleton flag, body, fromStatelessResetToken srt]
