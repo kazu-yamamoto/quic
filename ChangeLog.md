@@ -1,5 +1,15 @@
 # ChangeLog
 
+## 0.4.1
+
+No change to the library: two timing-dependent tests are made robust
+under load (#330).
+
+* Unify the util programs with the util spec
+  [#329](https://github.com/kazu-yamamoto/quic/pull/329)
+* Make the idle restart and key update tests robust
+  [#331](https://github.com/kazu-yamamoto/quic/pull/331)
+
 ## 0.4.0
 
 A major release.  QUIC's 62-bit integers (stream IDs, error codes, byte
