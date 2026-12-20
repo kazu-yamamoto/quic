@@ -4,7 +4,7 @@
 module Network.QUIC.Utils where
 
 import qualified Control.Exception as E
-import Control.Monad (replicateM)
+import qualified Crypto.Random as Crypto
 import qualified Data.ByteString as BS
 import Data.ByteString.Base16
 import qualified Data.ByteString.Char8 as C8
@@ -12,13 +12,14 @@ import Data.ByteString.Internal (ByteString (..))
 import Data.ByteString.Short (ShortByteString)
 import qualified Data.ByteString.Short as Short
 import Data.Char (chr)
+import Data.IORef
 #if __GLASGOW_HASKELL__ < 910
 import Data.List (foldl')
 #endif
 import Data.Word
 import Foreign.ForeignPtr (withForeignPtr)
 import Foreign.Ptr (Ptr, plusPtr)
-import System.Random (randomIO)
+import System.IO.Unsafe (unsafePerformIO)
 
 -- GHC 8.0 does not provide fromRight.
 fromRight :: b -> Either a b -> b
@@ -40,11 +41,22 @@ enc16s = Short.toShort . encode . Short.fromShort
 shortToString :: ShortByteString -> String
 shortToString = map (chr . fromIntegral) . Short.unpack
 
-getRandomOneByte :: IO Word8
-getRandomOneByte = randomIO
+-- | A CSPRNG seeded from the system's entropy: connection IDs, stateless
+--   reset secrets and the like must not be predictable.  Asking the system
+--   each time would cost a system call per packet for the QUIC bit.
+theDRG :: IORef Crypto.ChaChaDRG
+theDRG = unsafePerformIO $ Crypto.drgNew >>= newIORef
+{-# NOINLINE theDRG #-}
+
+getRandomBytesBS :: Int -> IO ByteString
+getRandomBytesBS n = atomicModifyIORef' theDRG $ \g ->
+    let (bs, g') = Crypto.randomBytesGenerate n g in (g', bs)
 
 getRandomBytes :: Int -> IO ShortByteString
-getRandomBytes n = Short.pack <$> replicateM n getRandomOneByte
+getRandomBytes n = Short.toShort <$> getRandomBytesBS n
+
+getRandomOneByte :: IO Word8
+getRandomOneByte = BS.head <$> getRandomBytesBS 1
 
 {-# INLINE totalLen #-}
 totalLen :: [ByteString] -> Int
