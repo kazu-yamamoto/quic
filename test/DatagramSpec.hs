@@ -26,18 +26,20 @@ spec = do
     describe "Datagram MUST requirements" $ do
         -- "An endpoint that receives a DATAGRAM frame when it has not indicated support via the transport parameter MUST terminate the connection with an error of type PROTOCOL_VIOLATION."
         it
-            "Server MUST send PROTOCOL_VIOLATION if DATAGRAM received without negotiation" $ do
-            let cc =
-                    testClientConfig
-                        { ccHooks = (ccHooks testClientConfig){onPlainCreated = injectDatagram1RTT}
-                        }
-            testServerExpectError cc sc0 isProtocolViolationReceived
+            "Server MUST send PROTOCOL_VIOLATION if DATAGRAM received without negotiation"
+            $ do
+                let cc =
+                        testClientConfig
+                            { ccHooks = (ccHooks testClientConfig){onPlainCreated = injectDatagram1RTT}
+                            }
+                testServerExpectError cc sc0 isProtocolViolationReceived
 
         -- "An endpoint that receives a DATAGRAM frame when it has not indicated support via the transport parameter MUST terminate the connection with an error of type PROTOCOL_VIOLATION."
         it
-            "Client MUST send PROTOCOL_VIOLATION if DATAGRAM received without negotiation" $ do
-            let sc = sc0{scHooks = (scHooks sc0){onPlainCreated = injectDatagram1RTT}}
-            testClientExpectError testClientConfig sc isProtocolViolationSent
+            "Client MUST send PROTOCOL_VIOLATION if DATAGRAM received without negotiation"
+            $ do
+                let sc = sc0{scHooks = (scHooks sc0){onPlainCreated = injectDatagram1RTT}}
+                testClientExpectError testClientConfig sc isProtocolViolationSent
 
         -- "Similarly, an endpoint that receives a DATAGRAM frame that is larger than the value it sent in its max_datagram_frame_size transport parameter MUST terminate the connection with an error of type PROTOCOL_VIOLATION."
         it "Rejects DATAGRAM larger than max_datagram_frame_size" $ do
@@ -90,17 +92,18 @@ spec = do
                     E.handle (\(E.SomeException _) -> return ()) $
                         S.run sc' (\conn -> waitEstablished conn >> threadDelay 2000000)
                 )
-                killThread $ \_ -> do
-                takeMVar mvar
-                let isNoSupport (ConnectionIsClosed err) = err == "DATAGRAM not supported by peer"
-                    isNoSupport _ = False
-                C.run
-                    ccDtgm
-                    ( \conn -> do
-                        waitEstablished conn
-                        sendDatagram conn "data"
-                    )
-                    `shouldThrow` isNoSupport
+                killThread
+                $ \_ -> do
+                    takeMVar mvar
+                    let isNoSupport (ConnectionIsClosed err) = err == "DATAGRAM not supported by peer"
+                        isNoSupport _ = False
+                    C.run
+                        ccDtgm
+                        ( \conn -> do
+                            waitEstablished conn
+                            sendDatagram conn "data"
+                        )
+                        `shouldThrow` isNoSupport
 
         -- "An endpoint MUST NOT send DATAGRAM frames that are larger than the max_datagram_frame_size value it has received from its peer."
         it "Endpoint MUST NOT send DATAGRAM larger than peer's max_datagram_frame_size" $ do
@@ -118,17 +121,18 @@ spec = do
                     E.handle (\(E.SomeException _) -> return ()) $
                         S.run sc' (\conn -> waitEstablished conn >> threadDelay 2000000)
                 )
-                killThread $ \_ -> do
-                takeMVar mvar
-                let isSizeViolation (ConnectionIsClosed err) = err == "DATAGRAM size violation"
-                    isSizeViolation _ = False
-                C.run
-                    ccDtgm
-                    ( \conn -> do
-                        waitEstablished conn
-                        sendDatagram conn (BS.replicate 20 0x41)
-                    )
-                    `shouldThrow` isSizeViolation
+                killThread
+                $ \_ -> do
+                    takeMVar mvar
+                    let isSizeViolation (ConnectionIsClosed err) = err == "DATAGRAM size violation"
+                        isSizeViolation _ = False
+                    C.run
+                        ccDtgm
+                        ( \conn -> do
+                            waitEstablished conn
+                            sendDatagram conn (BS.replicate 20 0x41)
+                        )
+                        `shouldThrow` isSizeViolation
 
         -- "When servers decide to accept 0-RTT data, they MUST send a max_datagram_frame_size transport parameter greater than or equal to the value they sent to the client..."
         it "Server MUST NOT downgrade max_datagram_frame_size on 0-RTT" $ do
@@ -148,12 +152,13 @@ spec = do
                         }
             res <- E.bracket
                 (forkIO $ S.run scInit' (\c -> waitEstablished c >> threadDelay 100000))
-                killThread $ \_ -> do
-                takeMVar mvar
-                C.run cc0RTT $ \conn -> do
-                    waitEstablished conn
-                    threadDelay 50000
-                    getResumptionInfo conn
+                killThread
+                $ \_ -> do
+                    takeMVar mvar
+                    C.run cc0RTT $ \conn -> do
+                        waitEstablished conn
+                        threadDelay 50000
+                        getResumptionInfo conn
 
             -- Phase 2
             let cc2 = cc0RTT{ccResumption = res, ccUse0RTT = True}
@@ -196,13 +201,14 @@ spec = do
                     E.handle (\(E.SomeException _) -> return ()) $
                         S.run sc' (\conn -> waitEstablished conn >> threadDelay 2000000)
                 )
-                killThread $ \_ -> do
-                takeMVar mvar
-                C.run ccDtgm $ \conn -> do
-                    waitEstablished conn
-                    replicateM_ 100 $ do
-                        sendDatagram conn (BS.replicate 50 0x41)
-                        threadDelay 500
+                killThread
+                $ \_ -> do
+                    takeMVar mvar
+                    C.run ccDtgm $ \conn -> do
+                        waitEstablished conn
+                        replicateM_ 100 $ do
+                            sendDatagram conn (BS.replicate 50 0x41)
+                            threadDelay 500
 
     -- DATAGRAMs were put in one packet however large: the sender died with
     -- BufferOverrun.
@@ -278,11 +284,12 @@ withDatagramServer sc0 body = do
             replicateM 10 (recvDatagram conn) >>= putMVar got
     E.bracket
         (forkIO $ E.handle (\(E.SomeException _) -> return ()) $ S.run sc' server)
-        killThread $ \_ -> do
-        takeMVar mvar
-        C.run ccDtgm $ \conn -> do
-            waitEstablished conn
-            body got conn
+        killThread
+        $ \_ -> do
+            takeMVar mvar
+            C.run ccDtgm $ \conn -> do
+                waitEstablished conn
+                body got conn
 
 injectDatagram1RTT :: EncryptionLevel -> Plain -> Plain
 injectDatagram1RTT lvl plain
@@ -418,12 +425,13 @@ testDatagram0RTT cc1 sc1 = do
 
     res <- E.bracket
         (forkIO $ S.run scInit (\c -> waitEstablished c >> threadDelay 100000))
-        killThread $ \_ -> do
-        takeMVar mvar
-        C.run cc1 $ \conn -> do
-            waitEstablished conn
-            threadDelay 50000
-            getResumptionInfo conn
+        killThread
+        $ \_ -> do
+            takeMVar mvar
+            C.run cc1 $ \conn -> do
+                waitEstablished conn
+                threadDelay 50000
+                getResumptionInfo conn
 
     -- Phase 2: 0-RTT connection with datagram
     let cc2 = cc1{ccResumption = res, ccUse0RTT = True}
@@ -470,12 +478,13 @@ testDatagram0RTTRejected cc1 scInit scLower = do
                 }
     res <- E.bracket
         (forkIO $ S.run scInit' (\c -> waitEstablished c >> threadDelay 100000))
-        killThread $ \_ -> do
-        takeMVar mvar
-        C.run cc1 $ \conn -> do
-            waitEstablished conn
-            threadDelay 50000
-            getResumptionInfo conn
+        killThread
+        $ \_ -> do
+            takeMVar mvar
+            C.run cc1 $ \conn -> do
+                waitEstablished conn
+                threadDelay 50000
+                getResumptionInfo conn
     let cc2 = cc1{ccResumption = res, ccUse0RTT = True}
     mvar2 <- newEmptyMVar
     let scLower' =
@@ -488,16 +497,17 @@ testDatagram0RTTRejected cc1 scInit scLower = do
             E.handle (\(E.SomeException _) -> return ()) $
                 S.run scLower' (\c -> waitEstablished c >> threadDelay 2000000)
         )
-        killThread $ \_ -> do
-        takeMVar mvar2
-        C.run
-            cc2
-            ( \conn -> do
-                waitEstablished conn
-                sendDatagram conn (BS.replicate 400 0x41)
-                handshakeMode <$> getConnectionInfo conn
-            )
-            `shouldReturn` PreSharedKey
+        killThread
+        $ \_ -> do
+            takeMVar mvar2
+            C.run
+                cc2
+                ( \conn -> do
+                    waitEstablished conn
+                    sendDatagram conn (BS.replicate 400 0x41)
+                    handshakeMode <$> getConnectionInfo conn
+                )
+                `shouldReturn` PreSharedKey
 
 testDatagram0RTTDowngrade
     :: ClientConfig -> ServerConfig -> ServerConfig -> IO ()
@@ -515,12 +525,13 @@ testDatagram0RTTDowngrade cc1 scInit scDowngrade = do
 
     res <- E.bracket
         (forkIO $ S.run scInit' (\c -> waitEstablished c >> threadDelay 100000))
-        killThread $ \_ -> do
-        takeMVar mvar
-        C.run cc1 $ \conn -> do
-            waitEstablished conn
-            threadDelay 50000
-            getResumptionInfo conn
+        killThread
+        $ \_ -> do
+            takeMVar mvar
+            C.run cc1 $ \conn -> do
+                waitEstablished conn
+                threadDelay 50000
+                getResumptionInfo conn
 
     -- Phase 2: reconnect with downgraded server params; client should detect and reject
     let cc2 = cc1{ccResumption = res, ccUse0RTT = True}
