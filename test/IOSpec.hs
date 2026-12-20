@@ -717,9 +717,10 @@ spec = do
         it "says why the peer ended the connection, not what the application made of it" $ do
             withPipe (DropClientPacket []) $ testPeerReasonWins cc sc waitS
         it
-            "closes a normal end with the application's code, a normal end to a peer told of it" $ do
-            withPipe (DropClientPacket []) $ testNormalClose cc sc waitS True
-            withPipe (DropClientPacket []) $ testNormalClose cc sc waitS False
+            "closes a normal end with the application's code, a normal end to a peer told of it"
+            $ do
+                withPipe (DropClientPacket []) $ testNormalClose cc sc waitS True
+                withPipe (DropClientPacket []) $ testNormalClose cc sc waitS False
         it "wakes a thread waiting on a connection taken down from outside" $ do
             withPipe (DropClientPacket []) $ testTakenDown cc sc waitS
         it "tells the peer before waiting for the application" $ do
@@ -2249,10 +2250,7 @@ testIdleRestart cc0 sc waitS silence =
         ref <- newIORef Nothing
         r <- Timeout.timeout 10000000 $ E.try $ C.run cc $ \conn -> do
             waitEstablished conn
-            threadDelay 100000
-            putMVar silence ()
-            t0 <- getTimeMicrosecond
-            threadDelay 1000000
+            t0 <- silenceSettled conn silence
             strm <- stream conn
             sendStream strm "ping"
             -- Thrown when the connection ends, which is what is timed.
@@ -2269,6 +2267,21 @@ testIdleRestart cc0 sc waitS silence =
             { ccParameters =
                 (ccParameters cc0){maxIdleTimeout = Milliseconds 2000}
             }
+
+-- | Silencing the server for a second with nothing ack-eliciting sent by
+--   the client since it last received, so that its next one restarts the
+--   idle timer.  Under load, one sent in that second may be what it is.
+silenceSettled :: Connection -> MVar () -> IO TimeMicrosecond
+silenceSettled conn silence = do
+    let sent = connAckElicitingSent conn
+    atomically $ readTVar sent >>= check . not
+    putMVar silence ()
+    t0 <- getTimeMicrosecond
+    threadDelay 1000000
+    unsettled <- readTVarIO sent
+    if unsettled
+        then takeMVar silence >> silenceSettled conn silence
+        else return t0
 
 -- | 'abortConnection' ends the connection for a thread waiting on it,
 --   well within the grace period after which it would be cancelled.
