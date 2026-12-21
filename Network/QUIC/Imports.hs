@@ -1,5 +1,3 @@
-{-# LANGUAGE CPP #-}
-
 module Network.QUIC.Imports (
     Bytes,
     ByteString (..),
@@ -20,12 +18,8 @@ module Network.QUIC.Imports (
     module Numeric,
     module Network.ByteOrder,
     module Network.QUIC.Utils,
-#if !MIN_VERSION_base(4,17,0)
-    (!<<.), (!>>.),
-#endif
     atomicModifyIORef'',
     copyBS,
-    fromThreadId,
 ) where
 
 import Control.Applicative
@@ -50,25 +44,9 @@ import Network.ByteOrder hiding (Offset)
 import Network.QUIC.Utils
 import Numeric
 
-#if __GLASGOW_HASKELL__ >= 908
-import GHC.Conc.Sync (fromThreadId)
-#else
-import Control.Concurrent (ThreadId)
-#endif
-
 -- | All internal byte sequences.
 --   `ByteString` should be used for FFI related stuff.
 type Bytes = ShortByteString
-
-#if !MIN_VERSION_base(4,17,0)
-infixl 8 !<<.
-(!<<.) :: Bits a => a -> Int -> a
-(!<<.) = unsafeShiftL
-
-infixl 8 !>>.
-(!>>.) :: Bits a => a -> Int -> a
-(!>>.) = unsafeShiftR
-#endif
 
 atomicModifyIORef'' :: IORef a -> (a -> a) -> IO ()
 atomicModifyIORef'' ref f = atomicModifyIORef' ref $ \x -> (f x, ())
@@ -78,8 +56,3 @@ copyBS dst (PS fptr off len) = withForeignPtr fptr $ \src0 -> do
     let src = src0 `plusPtr` off
     copyBytes dst src len
     return len
-
-#if __GLASGOW_HASKELL__ < 908
-fromThreadId :: ThreadId -> Word64
-fromThreadId tid = read (drop 9 $ show tid)
-#endif

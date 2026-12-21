@@ -19,7 +19,21 @@ import Data.List (foldl')
 import Data.Word
 import Foreign.ForeignPtr (withForeignPtr)
 import Foreign.Ptr (Ptr, plusPtr)
+#if !MIN_VERSION_base(4,17,0)
+import Data.Bits (Bits, unsafeShiftL, unsafeShiftR)
+#endif
 import System.IO.Unsafe (unsafePerformIO)
+
+#if !MIN_VERSION_base(4,17,0)
+-- Data.Bits has them from base 4.17 (GHC 9.4) on.
+infixl 8 !<<.
+(!<<.) :: Bits a => a -> Int -> a
+(!<<.) = unsafeShiftL
+
+infixl 8 !>>.
+(!>>.) :: Bits a => a -> Int -> a
+(!>>.) = unsafeShiftR
+#endif
 
 -- GHC 8.0 does not provide fromRight.
 fromRight :: b -> Either a b -> b

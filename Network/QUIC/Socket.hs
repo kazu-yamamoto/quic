@@ -14,17 +14,18 @@ module Network.QUIC.Socket (
     recvDatagramsWith,
 ) where
 
-import qualified Control.Exception as E
 import Control.Concurrent.STM (STM)
+import qualified Control.Exception as E
+import Control.Monad (when)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.ByteString.Internal (fromForeignPtr, toForeignPtr0)
 import Data.Int (Int32)
 import Data.Word (Word8)
-import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
-import Foreign.Ptr (Ptr, castPtr)
 import Foreign.C.Error (Errno (..), eINVAL, eIO, eNOPROTOOPT, eOPNOTSUPP)
 import Foreign.C.Types (CInt)
+import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
+import Foreign.Ptr (Ptr, castPtr)
 import Foreign.Storable (peek)
 import GHC.IO.Exception (IOException (..))
 import qualified Network.Socket.ByteString as NSB
@@ -96,9 +97,9 @@ resolveServer host port =
 -- macOS, SO_REUSEADDR alone: the second bind is refused with "Address
 -- already in use" and the successor cannot start at all.  With SO_REUSEPORT
 -- the second bind succeeds, and which socket receives depends on the
--- address bound.  For a wildcard address (0.0.0.0, ::), the socket bound
--- *first* keeps receiving everything until it is closed, at which point
--- the other takes over with nothing lost in between.  For a specific
+-- address bound.  For a wildcard address (0.0.0.0, ::), the socket that
+-- was bound *first* keeps receiving everything until it is closed, at which
+-- point the other takes over with nothing lost in between.  For a specific
 -- address, the socket bound last receives everything, as on Linux.  The
 -- BSDs are expected to be the same but have not been measured.
 --
@@ -107,12 +108,18 @@ resolveServer host port =
 -- of the four-tuple, which would split one server's packets across two
 -- processes at random.
 
+-- | Whether SO_REUSEPORT is set as well, as explained above.
+reusePort :: Bool
+#if defined(darwin_HOST_OS) || defined(freebsd_HOST_OS) || defined(netbsd_HOST_OS) || defined(openbsd_HOST_OS)
+reusePort = True
+#else
+reusePort = False
+#endif
+
 serverSocket :: (IP, PortNumber) -> IO Socket
 serverSocket ip = E.bracketOnError open unsafeClose $ \s -> do
     setSocketOption s ReuseAddr 1
-#if defined(darwin_HOST_OS) || defined(freebsd_HOST_OS) || defined(netbsd_HOST_OS) || defined(openbsd_HOST_OS)
-    setSocketOption s ReusePort 1
-#endif
+    when reusePort $ setSocketOption s ReusePort 1
     withFdSocket s setCloseOnExecIfNeeded
     bind s sa
     return s
@@ -174,7 +181,8 @@ enableGRO _ = return Nothing
 recvDatagramsWith
     :: Maybe GROBuffer -> Socket -> STM a -> IO (Either a ([ByteString], SockAddr))
 recvDatagramsWith Nothing s giveUp =
-    fmap (\(bs, sa) -> ([bs], sa)) <$> NSB.recvFromWith s maximumUdpPayloadSize giveUp
+    fmap (\(bs, sa) -> ([bs], sa))
+        <$> NSB.recvFromWith s maximumUdpPayloadSize giveUp
 recvDatagramsWith (Just (GROBuffer fptr)) s giveUp =
     withReadable s giveUp $ withForeignPtr fptr $ \ptr -> do
         (sa, len, cmsgs, _) <- recvBufMsg s [(ptr, groBufferSize)] 64 mempty
