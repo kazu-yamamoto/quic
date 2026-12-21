@@ -42,7 +42,7 @@ import Control.Concurrent.STM
 import Data.IORef
 import Data.List (intersperse)
 import Data.Sequence (Seq)
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 import Network.QUIC.Event
 import System.Log.FastLogger
 

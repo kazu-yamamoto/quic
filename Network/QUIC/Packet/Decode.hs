@@ -8,9 +8,9 @@ module Network.QUIC.Packet.Decode (
     decodeStatelessResetToken,
 ) where
 
-import qualified Control.Exception as E
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Short as Short
+import Control.Exception qualified as E
+import Data.ByteString qualified as BS
+import Data.ByteString.Short qualified as Short
 
 import Network.QUIC.Imports
 import Network.QUIC.Packet.Header

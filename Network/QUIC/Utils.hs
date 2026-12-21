@@ -3,14 +3,14 @@
 
 module Network.QUIC.Utils where
 
-import qualified Control.Exception as E
-import qualified Crypto.Random as Crypto
-import qualified Data.ByteString as BS
+import Control.Exception qualified as E
+import Crypto.Random qualified as Crypto
+import Data.ByteString qualified as BS
 import Data.ByteString.Base16
-import qualified Data.ByteString.Char8 as C8
+import Data.ByteString.Char8 qualified as C8
 import Data.ByteString.Internal (ByteString (..))
 import Data.ByteString.Short (ShortByteString)
-import qualified Data.ByteString.Short as Short
+import Data.ByteString.Short qualified as Short
 import Data.Char (chr)
 import Data.IORef
 #if __GLASGOW_HASKELL__ < 910

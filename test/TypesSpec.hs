@@ -4,11 +4,11 @@ module TypesSpec where
 
 import Control.Concurrent.STM (atomically)
 import Control.Monad (replicateM)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as C8
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as C8
 import Data.List
 import Data.Word (Word8)
-import qualified System.Timeout as Timeout
+import System.Timeout qualified as Timeout
 import Test.Hspec
 import Test.QuickCheck
 

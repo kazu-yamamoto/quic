@@ -9,8 +9,8 @@ module Network.QUIC.Client.Run (
 ) where
 
 import Control.Concurrent.STM
-import qualified Control.Exception as E
-import qualified Network.Socket as NS
+import Control.Exception qualified as E
+import Network.Socket qualified as NS
 
 import Network.QUIC.Client.Reader
 import Network.QUIC.Client.WatchDog

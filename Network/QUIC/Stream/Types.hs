@@ -21,7 +21,7 @@ module Network.QUIC.Stream.Types (
 
 import Control.Concurrent.STM
 import Data.Map.Strict (Map)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.Sequence (Seq)
 import Network.Control
 

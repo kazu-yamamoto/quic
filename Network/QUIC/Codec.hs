@@ -20,9 +20,9 @@ module Network.QUIC.Codec (
     getOpaque32,
 ) where
 
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.ByteString.Builder
-import qualified Data.ByteString.Lazy as BL
+import Data.ByteString.Lazy qualified as BL
 
 import Network.QUIC.Imports hiding (word8)
 

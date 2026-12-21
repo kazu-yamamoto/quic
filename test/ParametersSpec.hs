@@ -2,7 +2,7 @@
 
 module ParametersSpec where
 
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Test.Hspec
 
 import Network.QUIC.Internal

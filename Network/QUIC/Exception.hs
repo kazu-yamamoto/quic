@@ -5,9 +5,9 @@ module Network.QUIC.Exception (
     handleLogUnit,
 ) where
 
-import qualified Control.Exception as E
-import qualified GHC.IO.Exception as E
-import qualified System.IO.Error as E
+import Control.Exception qualified as E
+import GHC.IO.Exception qualified as E
+import System.IO.Error qualified as E
 
 import Network.QUIC.Imports
 import Network.QUIC.Logger

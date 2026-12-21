@@ -21,7 +21,7 @@ module Network.QUIC.Connection.Stream (
 ) where
 
 import Control.Concurrent.STM
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 
 import Network.QUIC.Connection.Misc
 import Network.QUIC.Connection.Timeout

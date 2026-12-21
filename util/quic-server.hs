@@ -5,13 +5,13 @@
 
 module Main where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad (when)
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as BS
-import qualified Data.List as L
+import Data.ByteString qualified as BS
+import Data.List qualified as L
 import Network.TLS (Credentials (..), credentialLoadX509)
-import qualified Network.TLS.SessionManager as SM
+import Network.TLS.SessionManager qualified as SM
 import System.Console.GetOpt
 import System.Environment (getArgs)
 import System.IO

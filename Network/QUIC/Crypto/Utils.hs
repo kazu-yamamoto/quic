@@ -9,9 +9,9 @@ module Network.QUIC.Crypto.Utils (
     calculateIntegrityTag,
 ) where
 
-import qualified Data.ByteArray as Byte (xor)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Short as Short
+import Data.ByteArray qualified as Byte (xor)
+import Data.ByteString qualified as BS
+import Data.ByteString.Short qualified as Short
 import Network.TLS hiding (Version)
 import Network.TLS.Extra.Cipher
 

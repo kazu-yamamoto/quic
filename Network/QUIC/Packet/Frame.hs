@@ -6,9 +6,9 @@ module Network.QUIC.Packet.Frame (
     countZero, -- testing
 ) where
 
-import qualified Control.Exception as E
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Short as Short
+import Control.Exception qualified as E
+import Data.ByteString qualified as BS
+import Data.ByteString.Short qualified as Short
 import Foreign.Ptr (Ptr, alignPtr, castPtr, minusPtr, plusPtr)
 import Foreign.Storable (alignment, peek)
 import Network.Socket.Internal (zeroMemory)

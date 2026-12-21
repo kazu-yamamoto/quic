@@ -1,7 +1,7 @@
 module Network.QUIC.Types.Exception where
 
-import qualified Control.Exception as E
-import qualified Network.TLS as TLS
+import Control.Exception qualified as E
+import Network.TLS qualified as TLS
 
 import Network.QUIC.Imports
 import Network.QUIC.Types.Error

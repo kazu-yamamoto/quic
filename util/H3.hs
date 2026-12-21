@@ -10,8 +10,8 @@ module H3 (
 
 import Data.Bits
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as C8
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as C8
 import Data.Word
 import Network.HPACK.Internal
 

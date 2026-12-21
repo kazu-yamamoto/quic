@@ -12,8 +12,8 @@ module Network.QUIC.Recovery.Timer (
 
 import Control.Concurrent (withMVar)
 import Control.Concurrent.STM
-import qualified Control.Exception as E
-import qualified Data.Sequence as Seq
+import Control.Exception qualified as E
+import Data.Sequence qualified as Seq
 import Network.QUIC.Event
 
 import Network.QUIC.Connector

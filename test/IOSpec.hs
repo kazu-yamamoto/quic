@@ -18,25 +18,25 @@ import Control.Concurrent.STM (
     registerDelay,
     writeTVar,
  )
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad
 import Data.Bits (shiftR)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Short as Short
+import Data.ByteString qualified as BS
+import Data.ByteString.Short qualified as Short
 import Data.IORef
 import Data.Maybe (isNothing)
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 import GHC.Conc (getUncaughtExceptionHandler, setUncaughtExceptionHandler)
 import Network.Control (txfSent)
-import qualified Network.Socket as NS
-import qualified Network.Socket.ByteString as NSB
+import Network.Socket qualified as NS
+import Network.Socket.ByteString qualified as NSB
 import System.Directory (listDirectory)
 import System.FilePath ((</>))
-import qualified System.Timeout as Timeout
+import System.Timeout qualified as Timeout
 import Test.Hspec
 
 import Network.QUIC
-import qualified Network.QUIC.Client as C
+import Network.QUIC.Client qualified as C
 import Network.QUIC.Internal
 import Network.QUIC.Server
 

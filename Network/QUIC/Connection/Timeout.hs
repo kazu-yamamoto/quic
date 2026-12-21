@@ -8,7 +8,7 @@ module Network.QUIC.Connection.Timeout (
 
 import Control.Concurrent
 import Control.Concurrent.STM
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Network.QUIC.Event
 
 import Network.QUIC.Connection.Types

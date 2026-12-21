@@ -10,7 +10,7 @@ module Network.QUIC.Sender.Stream (
 ) where
 
 import Control.Concurrent (yield)
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 
 import Network.QUIC.Connection
 import Network.QUIC.Imports

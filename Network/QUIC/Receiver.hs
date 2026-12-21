@@ -19,9 +19,9 @@ import Control.Concurrent.STM (
     retry,
     writeTVar,
  )
-import qualified Control.Exception as E
-import qualified Control.Monad.STM as STM
-import qualified Data.ByteString as BS
+import Control.Exception qualified as E
+import Control.Monad.STM qualified as STM
+import Data.ByteString qualified as BS
 import Network.Socket (SockAddr, Socket)
 import Network.TLS (AlertDescription (..))
 import System.Log.FastLogger

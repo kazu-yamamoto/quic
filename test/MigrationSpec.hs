@@ -5,14 +5,14 @@ module MigrationSpec where
 import Control.Concurrent
 import Control.Concurrent.Async (concurrently, mapConcurrently, wait, withAsync)
 import Control.Concurrent.STM
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad (forM, forM_, void)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Short as Short
+import Data.ByteString qualified as BS
+import Data.ByteString.Short qualified as Short
 import Data.Int (Int64)
 import Network.Control (txfLimit)
 import Network.Socket (connect, getSocketName, withFdSocket)
-import qualified System.Timeout as T
+import System.Timeout qualified as T
 import Test.Hspec
 
 import Network.QUIC.Internal

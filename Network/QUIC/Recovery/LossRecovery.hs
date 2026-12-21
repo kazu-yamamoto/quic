@@ -10,7 +10,7 @@ module Network.QUIC.Recovery.LossRecovery (
 
 import Control.Concurrent.STM
 import Data.Sequence (Seq, ViewR (..), (|>))
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 
 import Network.QUIC.Connector
 import Network.QUIC.Imports

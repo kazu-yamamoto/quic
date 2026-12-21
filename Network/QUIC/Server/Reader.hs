@@ -46,12 +46,12 @@ module Network.QUIC.Server.Reader (
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.STM
-import qualified Control.Exception as E
-import qualified Control.Monad.STM as STM
-import qualified Crypto.Token as CT
-import qualified Data.ByteString as BS
+import Control.Exception qualified as E
+import Control.Monad.STM qualified as STM
+import Crypto.Token qualified as CT
+import Data.ByteString qualified as BS
 import Data.Map.Strict (Map)
-import qualified Data.Map.Strict as M
+import Data.Map.Strict qualified as M
 import Network.ByteOrder
 import Network.Control (Rate, newRate)
 import Network.Socket (
@@ -61,8 +61,8 @@ import Network.Socket (
     isClosedSocketError,
     tupleToHostAddress,
  )
-import qualified Network.Socket.ByteString as NSB
-import qualified System.ThreadManager as T
+import Network.Socket.ByteString qualified as NSB
+import System.ThreadManager qualified as T
 
 import Network.QUIC.Common
 import Network.QUIC.Config

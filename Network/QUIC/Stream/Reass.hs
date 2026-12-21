@@ -13,11 +13,11 @@ module Network.QUIC.Stream.Reass (
 ) where
 
 import Control.Concurrent.STM
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.Map.Strict (Map)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.Sequence (Seq, ViewL (..), ViewR (..), viewl, viewr, (><), (|>))
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 import Network.Control (RxFlow (..))
 
 import {-# SOURCE #-} Network.QUIC.Connection.Types (connReassCost, flowRx)

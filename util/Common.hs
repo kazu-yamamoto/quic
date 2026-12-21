@@ -15,12 +15,12 @@ module Common (
     quicErrors,
 ) where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad (foldM)
 import Data.Bits
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as C8
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as C8
 import Data.Maybe
 import Network.TLS hiding (Version)
 import System.Console.GetOpt

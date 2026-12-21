@@ -3,11 +3,11 @@
 module Network.QUIC.Closer (closure, tellThenRaise) where
 
 import Control.Concurrent.STM
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Data.Either (isRight)
 import Foreign.Marshal.Alloc
 import Foreign.Ptr
-import qualified Network.Socket as NS
+import Network.Socket qualified as NS
 
 import Network.QUIC.Common
 import Network.QUIC.Config

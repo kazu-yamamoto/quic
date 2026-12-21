@@ -4,10 +4,10 @@
 module Network.QUIC.Handshake where
 
 import Control.Concurrent.STM (atomically, orElse)
-import qualified Control.Exception as E
-import qualified Data.ByteString.Short as Short
+import Control.Exception qualified as E
+import Data.ByteString.Short qualified as Short
 import Data.List (intersect)
-import qualified Network.TLS as TLS
+import Network.TLS qualified as TLS
 import Network.TLS.QUIC
 
 import Network.QUIC.Config

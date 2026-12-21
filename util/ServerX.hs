@@ -2,12 +2,12 @@
 
 module ServerX where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.ByteString.Builder
 import Network.ByteOrder
-import qualified System.ThreadManager as T
+import System.ThreadManager qualified as T
 
 import H3
 import Network.QUIC

@@ -12,7 +12,7 @@ module Network.QUIC.Crypto.Keys (
     headerProtectionKey,
 ) where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Data.ByteArray (ScrubbedBytes, convert)
 import Network.TLS hiding (Version)
 import Network.TLS.Extra.Cipher

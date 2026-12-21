@@ -3,7 +3,7 @@
 module Network.QUIC.Types.Error where
 
 import Data.Int (Int64)
-import qualified Network.TLS as TLS
+import Network.TLS qualified as TLS
 import Network.TLS.QUIC
 import Text.Printf
 

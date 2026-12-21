@@ -13,10 +13,10 @@ module Network.QUIC.Sender (
 ) where
 
 import Control.Concurrent.STM
-import qualified Control.Exception as E
-import qualified Data.ByteString as BS
+import Control.Exception qualified as E
+import Data.ByteString qualified as BS
 import Foreign.Ptr (plusPtr)
-import qualified Network.Socket as NS
+import Network.Socket qualified as NS
 
 import Network.QUIC.Config
 import Network.QUIC.Connection

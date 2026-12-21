@@ -9,12 +9,12 @@ module Network.QUIC.Connection.Types where
 
 import Control.Concurrent
 import Control.Concurrent.STM
-import qualified Control.Exception as E
-import qualified Crypto.Token as CT
+import Control.Exception qualified as E
+import Crypto.Token qualified as CT
 import Data.Array.IO
 import Data.ByteString.Internal
 import Data.Map.Strict (Map)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.X509 (CertificateChain)
 import Foreign.Marshal.Alloc
 import Network.Control (
@@ -27,9 +27,9 @@ import Network.Control (
  )
 import Network.Socket (SockAddr, Socket)
 import Network.TLS.QUIC
-import qualified System.ThreadManager as T
+import System.ThreadManager qualified as T
 import System.Watchdog (Watchdog, WatchdogFor (..))
-import qualified System.Watchdog as W
+import System.Watchdog qualified as W
 
 import Network.QUIC.Config
 import Network.QUIC.Connector
@@ -42,9 +42,9 @@ import Network.QUIC.Recovery
 import Network.QUIC.Stream
 import Network.QUIC.Types
 import Network.QUIC.Types.Int64Map (Int64Map)
-import qualified Network.QUIC.Types.Int64Map as IntMap
+import Network.QUIC.Types.Int64Map qualified as IntMap
 import Network.QUIC.Types.Int64Set (Int64Set)
-import qualified Network.QUIC.Types.Int64Set as IntSet
+import Network.QUIC.Types.Int64Set qualified as IntSet
 
 ----------------------------------------------------------------
 

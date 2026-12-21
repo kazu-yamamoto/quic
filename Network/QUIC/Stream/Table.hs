@@ -11,7 +11,7 @@ module Network.QUIC.Stream.Table (
 ) where
 
 import Network.QUIC.Types.Int64Map (Int64Map)
-import qualified Network.QUIC.Types.Int64Map as Map
+import Network.QUIC.Types.Int64Map qualified as Map
 
 import {-# SOURCE #-} Network.QUIC.Connection.Types
 import Network.QUIC.Stream.Types

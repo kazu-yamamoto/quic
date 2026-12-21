@@ -12,9 +12,9 @@ module Network.QUIC.Client.Reader (
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.STM
-import qualified Control.Exception as E
-import qualified Control.Monad.STM as STM
-import qualified Data.ByteString as BS
+import Control.Exception qualified as E
+import Control.Monad.STM qualified as STM
+import Data.ByteString qualified as BS
 import Data.Functor (($>))
 import Data.List (intersect)
 import Network.Socket (Socket, isClosedSocketError)

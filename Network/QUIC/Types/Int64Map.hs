@@ -30,7 +30,7 @@ import Data.Int (Int64)
 import Prelude hiding (lookup, null)
 
 #if WORD_SIZE_IN_BITS == 64
-import qualified Data.IntMap.Strict as M
+import Data.IntMap.Strict qualified as M
 
 newtype Int64Map a = Int64Map (M.IntMap a)
     deriving (Eq, Show, Functor, Foldable, Traversable)
@@ -41,7 +41,7 @@ key = fromIntegral
 unkey :: Int -> Int64
 unkey = fromIntegral
 #else
-import qualified Data.Map.Strict as M
+import Data.Map.Strict qualified as M
 
 newtype Int64Map a = Int64Map (M.Map Int64 a)
     deriving (Eq, Show, Functor, Foldable, Traversable)

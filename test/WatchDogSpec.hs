@@ -1,7 +1,7 @@
 module WatchDogSpec where
 
 import Data.IORef
-import qualified System.Timeout as Timeout
+import System.Timeout qualified as Timeout
 import Test.Hspec
 
 import Network.QUIC.Internal

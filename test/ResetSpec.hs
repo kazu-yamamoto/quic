@@ -3,7 +3,7 @@
 module ResetSpec where
 
 import Data.Bits ((.&.))
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.List (nub)
 import Test.Hspec
 

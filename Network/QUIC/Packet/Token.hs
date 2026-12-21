@@ -11,9 +11,9 @@ module Network.QUIC.Packet.Token (
     decryptToken,
 ) where
 
-import qualified Crypto.Token as CT
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Short as Short
+import Crypto.Token qualified as CT
+import Data.ByteString qualified as BS
+import Data.ByteString.Short qualified as Short
 import Data.UnixTime
 import Foreign.C.Types (CTime (..))
 import Network.Socket (

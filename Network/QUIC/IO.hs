@@ -3,8 +3,8 @@
 module Network.QUIC.IO where
 
 import Control.Concurrent.STM
-import qualified Control.Exception as E
-import qualified Data.ByteString as BS
+import Control.Exception qualified as E
+import Data.ByteString qualified as BS
 import Network.Control
 
 import Network.QUIC.Connection

@@ -4,11 +4,11 @@ module DatagramSpec where
 
 import Control.Concurrent
 import Control.Concurrent.STM (atomically)
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad
 import Data.ByteString ()
-import qualified Data.ByteString as BS
-import qualified System.Timeout as Timeout
+import Data.ByteString qualified as BS
+import System.Timeout qualified as Timeout
 import Test.Hspec
 
 import Network.QUIC

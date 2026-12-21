@@ -12,7 +12,7 @@ module Network.QUIC.Recovery.PeerPacketNumbers (
     fromPeerPacketNumbers,
 ) where
 
-import qualified Network.QUIC.Types.Int64Set as IntSet
+import Network.QUIC.Types.Int64Set qualified as IntSet
 
 import Network.QUIC.Imports hiding (range)
 import Network.QUIC.Recovery.Types
