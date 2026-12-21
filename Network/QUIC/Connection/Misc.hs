@@ -67,12 +67,12 @@ import Control.Concurrent.STM (
     retry,
     writeTVar,
  )
-import qualified Control.Exception as E
-import qualified Control.Monad.STM as STM
+import Control.Exception qualified as E
+import Control.Monad.STM qualified as STM
 import Foreign.Marshal.Alloc (free, mallocBytes)
 import Network.Socket (SockAddr, Socket, unsafeClose)
-import qualified System.ThreadManager as T
-import qualified System.Watchdog as W
+import System.ThreadManager qualified as T
+import System.Watchdog qualified as W
 
 import Network.QUIC.Connection.Queue
 import Network.QUIC.Connection.Timeout

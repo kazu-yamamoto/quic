@@ -3,13 +3,13 @@
 module ClientSocketSpec where
 
 import Control.Concurrent
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad
 import Data.IORef
-import qualified Network.Socket as NS
+import Network.Socket qualified as NS
 import System.IO.Error (isUserError)
-import qualified System.Info as Info
-import qualified System.Timeout as Timeout
+import System.Info qualified as Info
+import System.Timeout qualified as Timeout
 import Test.Hspec
 
 import Network.QUIC

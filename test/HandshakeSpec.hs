@@ -6,22 +6,22 @@ module HandshakeSpec where
 import Control.Concurrent
 import Control.Concurrent.Async (wait, withAsync)
 import Control.Concurrent.STM (check, readTVar, registerDelay)
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.IORef
 import Data.Maybe (listToMaybe)
 import Network.Control (newRate)
-import qualified Network.Socket as NS
-import qualified Network.Socket.ByteString as NSB
+import Network.Socket qualified as NS
+import Network.Socket.ByteString qualified as NSB
 import Network.TLS (Group (..), HandshakeMode13 (..))
-import qualified Network.TLS as TLS
+import Network.TLS qualified as TLS
 import Network.TLS.Extra.Cipher (
     cipher13_AES_128_GCM_SHA256,
     cipher13_AES_256_GCM_SHA384,
     cipher13_CHACHA20_POLY1305_SHA256,
  )
-import qualified System.Timeout as Timeout
+import System.Timeout qualified as Timeout
 import Test.Hspec
 
 import Network.QUIC

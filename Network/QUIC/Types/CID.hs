@@ -24,8 +24,8 @@ module Network.QUIC.Types.CID (
 
 import Crypto.Hash
 import Crypto.KDF.HKDF
-import qualified Data.ByteString.Char8 as C8
-import qualified Data.ByteString.Short as Short
+import Data.ByteString.Char8 qualified as C8
+import Data.ByteString.Short qualified as Short
 import Network.Socket (SockAddr)
 
 import Network.QUIC.Imports

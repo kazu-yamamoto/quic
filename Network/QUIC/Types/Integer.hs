@@ -11,7 +11,7 @@ module Network.QUIC.Types.Integer (
     decodeLength,
 ) where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Data.ByteString.Internal (unsafeCreate)
 import Foreign.Ptr
 import Foreign.Storable

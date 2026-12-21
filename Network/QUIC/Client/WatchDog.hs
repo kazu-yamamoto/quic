@@ -8,7 +8,7 @@ module Network.QUIC.Client.WatchDog (
 ) where
 
 import Control.Concurrent
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Foreign.C.Types
 
 import Network.QUIC.Imports

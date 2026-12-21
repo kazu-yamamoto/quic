@@ -35,8 +35,8 @@ module Network.QUIC.Connection.Migration (
 ) where
 
 import Control.Concurrent.STM
-import qualified Data.Map.Strict as Map
-import qualified Network.QUIC.Types.Int64Map as IntMap
+import Data.Map.Strict qualified as Map
+import Network.QUIC.Types.Int64Map qualified as IntMap
 
 import Network.QUIC.Connection.Misc
 import Network.QUIC.Connection.Queue

@@ -21,9 +21,9 @@ module Network.QUIC.Qlog (
     sw,
 ) where
 
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 
-import qualified Data.ByteString.Short as Short
+import Data.ByteString.Short qualified as Short
 import Data.List (intersperse)
 import Data.UnixTime
 import Foreign.C.Types (CTime (..))

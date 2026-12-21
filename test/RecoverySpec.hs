@@ -5,10 +5,10 @@ module RecoverySpec where
 import Control.Concurrent (getNumCapabilities, setNumCapabilities)
 import Control.Concurrent.Async (concurrently)
 import Control.Concurrent.STM
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Data.ByteString.Short ()
 import Data.Maybe (isJust)
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 import Test.Hspec
 
 import Network.QUIC.Internal

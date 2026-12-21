@@ -3,8 +3,8 @@
 
 module Network.QUIC.Types.Info where
 
-import qualified Data.ByteString.Char8 as C8
-import qualified Network.Socket as NS
+import Data.ByteString.Char8 qualified as C8
+import Network.Socket qualified as NS
 import Network.TLS hiding (HandshakeFailed, Version)
 
 import Network.QUIC.Imports

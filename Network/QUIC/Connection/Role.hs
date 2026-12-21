@@ -27,7 +27,7 @@ module Network.QUIC.Connection.Role (
     getSockConnected,
 ) where
 
-import qualified Crypto.Token as CT
+import Crypto.Token qualified as CT
 import Data.X509 (CertificateChain)
 
 import Network.QUIC.Connection.Misc

@@ -5,8 +5,8 @@ module Network.QUIC.QLogger (
     dirQLogger,
 ) where
 
-import qualified Control.Exception as E
-import qualified Data.ByteString.Char8 as C8
+import Control.Exception qualified as E
+import Data.ByteString.Char8 qualified as C8
 import System.FilePath
 import System.Log.FastLogger
 

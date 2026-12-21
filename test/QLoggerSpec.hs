@@ -2,7 +2,7 @@
 
 module QLoggerSpec where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import System.Directory (listDirectory)
 import Test.Hspec
 

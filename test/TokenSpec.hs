@@ -2,9 +2,9 @@
 
 module TokenSpec where
 
-import qualified Control.Exception as E
-import qualified Crypto.Token as CT
-import qualified Data.ByteString as BS
+import Control.Exception qualified as E
+import Crypto.Token qualified as CT
+import Data.ByteString qualified as BS
 import Network.Socket
 import Test.Hspec
 

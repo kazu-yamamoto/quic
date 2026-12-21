@@ -4,12 +4,12 @@ module WaitSpec where
 
 import Control.Concurrent
 import Control.Concurrent.STM hiding (retry)
-import qualified Control.Concurrent.STM as STM
-import qualified Control.Exception as E
+import Control.Concurrent.STM qualified as STM
+import Control.Exception qualified as E
 import Test.Hspec
 
 import Network.QUIC
-import qualified Network.QUIC.Client as C
+import Network.QUIC.Client qualified as C
 import Network.QUIC.Internal
 import Network.QUIC.Server
 

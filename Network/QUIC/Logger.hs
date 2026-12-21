@@ -10,10 +10,10 @@ module Network.QUIC.Logger (
     dirDebugLogger,
 ) where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Data.ByteString.Builder (byteString, toLazyByteString)
-import qualified Data.ByteString.Char8 as C8
-import qualified Data.ByteString.Lazy.Char8 as BL
+import Data.ByteString.Char8 qualified as C8
+import Data.ByteString.Lazy.Char8 qualified as BL
 import System.FilePath
 import System.Log.FastLogger
 

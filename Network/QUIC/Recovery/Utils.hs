@@ -16,7 +16,7 @@ module Network.QUIC.Recovery.Utils (
 import Control.Concurrent
 import Control.Concurrent.STM
 import Data.Sequence (Seq, ViewL (..), (<|))
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 
 import Network.QUIC.Connector
 import Network.QUIC.Imports

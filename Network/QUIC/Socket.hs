@@ -15,10 +15,10 @@ module Network.QUIC.Socket (
 ) where
 
 import Control.Concurrent.STM (STM)
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad (when)
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.ByteString.Internal (fromForeignPtr, toForeignPtr0)
 import Data.Int (Int32)
 import Data.Word (Word8)
@@ -28,7 +28,7 @@ import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
 import Foreign.Ptr (Ptr, castPtr)
 import Foreign.Storable (peek)
 import GHC.IO.Exception (IOException (..))
-import qualified Network.Socket.ByteString as NSB
+import Network.Socket.ByteString qualified as NSB
 #if defined(linux_HOST_OS)
 import Control.Monad (void)
 import Foreign.ForeignPtr (mallocForeignPtrBytes)
@@ -37,7 +37,7 @@ import Data.Word (Word16)
 import Foreign.Storable (poke)
 #endif
 import Data.IP (IP, toSockAddr)
-import qualified Data.List.NonEmpty as NE
+import Data.List.NonEmpty qualified as NE
 import Network.Socket
 
 import Network.QUIC.Types.Constants (maximumUdpPayloadSize)

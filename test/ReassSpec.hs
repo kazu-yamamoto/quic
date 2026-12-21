@@ -2,7 +2,7 @@
 
 module ReassSpec where
 
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.IORef
 import Data.Int (Int64)
 import Network.Control (RxFlow (..))

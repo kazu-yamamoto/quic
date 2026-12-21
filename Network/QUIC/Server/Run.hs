@@ -9,9 +9,9 @@ module Network.QUIC.Server.Run (
 ) where
 
 import Control.Concurrent.STM
-import qualified Control.Exception as E
-import qualified Network.Socket as NS
-import qualified System.ThreadManager as T
+import Control.Exception qualified as E
+import Network.Socket qualified as NS
+import System.ThreadManager qualified as T
 
 import Network.QUIC.Closer
 import Network.QUIC.Common

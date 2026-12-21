@@ -26,7 +26,7 @@ import Data.Int (Int64)
 import Prelude hiding (null)
 
 #if WORD_SIZE_IN_BITS == 64
-import qualified Data.IntSet as S
+import Data.IntSet qualified as S
 
 newtype Int64Set = Int64Set S.IntSet
     deriving (Eq, Ord, Show, Semigroup, Monoid)
@@ -37,7 +37,7 @@ key = fromIntegral
 unkey :: Int -> Int64
 unkey = fromIntegral
 #else
-import qualified Data.Set as S
+import Data.Set qualified as S
 
 newtype Int64Set = Int64Set (S.Set Int64)
     deriving (Eq, Ord, Show, Semigroup, Monoid)

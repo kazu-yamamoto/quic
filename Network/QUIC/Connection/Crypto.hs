@@ -31,7 +31,7 @@ module Network.QUIC.Connection.Crypto (
 ) where
 
 import Control.Concurrent.STM
-import qualified Network.QUIC.Types.Int64Set as IntSet
+import Network.QUIC.Types.Int64Set qualified as IntSet
 import Network.TLS.QUIC
 
 import Network.QUIC.Connection.Misc

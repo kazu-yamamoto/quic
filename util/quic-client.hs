@@ -6,11 +6,11 @@ module Main where
 
 import Control.Concurrent
 import Control.Concurrent.STM hiding (retry)
-import qualified Control.Concurrent.STM as STM
+import Control.Concurrent.STM qualified as STM
 import Control.Monad
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as C8
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as C8
 import Data.UnixTime
 import Data.Word
 import Foreign.C.Types

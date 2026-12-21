@@ -8,7 +8,7 @@ module Network.QUIC.Connection.PacketNumber (
     receivedWindow,
 ) where
 
-import qualified Network.QUIC.Types.Int64Set as IntSet
+import Network.QUIC.Types.Int64Set qualified as IntSet
 
 import Network.QUIC.Connection.Types
 import Network.QUIC.Connector

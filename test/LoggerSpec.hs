@@ -2,16 +2,16 @@
 
 module LoggerSpec where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad (when)
-import qualified Data.ByteString.Char8 as BS
+import Data.ByteString.Char8 qualified as BS
 import Data.IORef
-import qualified GHC.IO.Exception as E
+import GHC.IO.Exception qualified as E
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.Directory
 import System.FilePath
 import System.IO
-import qualified System.IO.Error as E
+import System.IO.Error qualified as E
 import System.Log.FastLogger (FastLogger)
 import Test.Hspec
 

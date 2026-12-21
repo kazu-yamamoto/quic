@@ -7,8 +7,8 @@ module Network.QUIC.Packet.Encode (
     makeStatelessReset,
 ) where
 
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Short as Short
+import Data.ByteString qualified as BS
+import Data.ByteString.Short qualified as Short
 import Foreign.ForeignPtr
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Ptr

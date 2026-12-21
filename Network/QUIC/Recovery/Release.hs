@@ -9,7 +9,7 @@ module Network.QUIC.Recovery.Release (
 
 import Control.Concurrent.STM
 import Data.Sequence (Seq, ViewL (..), ViewR (..), (><))
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 
 import Network.QUIC.Imports
 import Network.QUIC.Recovery.Metrics

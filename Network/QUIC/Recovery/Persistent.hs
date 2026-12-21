@@ -10,7 +10,7 @@ module Network.QUIC.Recovery.Persistent (
 ) where
 
 import Data.Sequence (Seq, ViewL (..))
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 
 import Network.QUIC.Imports
 import Network.QUIC.Recovery.Constants

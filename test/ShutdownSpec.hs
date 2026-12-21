@@ -12,13 +12,13 @@ module ShutdownSpec where
 import Control.Concurrent
 import Control.Concurrent.Async
 import Control.Concurrent.STM (atomically)
-import qualified Control.Exception as E
-import qualified Network.Socket as NS
-import qualified System.Timeout as T
+import Control.Exception qualified as E
+import Network.Socket qualified as NS
+import System.Timeout qualified as T
 import Test.Hspec
 
 import Network.QUIC
-import qualified Network.QUIC.Client as C
+import Network.QUIC.Client qualified as C
 import Network.QUIC.Internal
 import Network.QUIC.Server
 

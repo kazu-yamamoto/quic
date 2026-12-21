@@ -17,14 +17,14 @@ module SetupSpec where
 
 import Control.Concurrent
 import Control.Concurrent.Async
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import System.Directory (createDirectory, listDirectory)
 import System.FilePath
 import System.IO
 import Test.Hspec
 
 import Network.QUIC
-import qualified Network.QUIC.Client as C
+import Network.QUIC.Client qualified as C
 import Network.QUIC.Internal
 import Network.QUIC.Server
 

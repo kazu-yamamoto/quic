@@ -21,14 +21,14 @@ module Network.QUIC.Crypto.Nite (
 ) where
 
 import Crypto.Cipher.AES
-import qualified Crypto.Cipher.AES.GCM as GCM
-import qualified Crypto.Cipher.ChaCha as ChaCha
+import Crypto.Cipher.AES.GCM qualified as GCM
+import Crypto.Cipher.ChaCha qualified as ChaCha
 import Crypto.Cipher.ChaChaPoly1305 (aeadChacha20poly1305Init)
 import Crypto.Cipher.Types hiding (Cipher, IV)
 import Crypto.Error (maybeCryptoError)
-import qualified Data.ByteArray as Byte (ByteArrayAccess (..), convert)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Internal as BS
+import Data.ByteArray qualified as Byte (ByteArrayAccess (..), convert)
+import Data.ByteString qualified as BS
+import Data.ByteString.Internal qualified as BS
 import Foreign.ForeignPtr (
     ForeignPtr,
     mallocForeignPtrBytes,
@@ -39,7 +39,7 @@ import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Ptr (Ptr, castPtr, minusPtr, nullPtr, plusPtr)
 import Foreign.Storable (peek, poke, pokeByteOff)
 import Network.TLS hiding (Version)
-import qualified Network.TLS as TLS
+import Network.TLS qualified as TLS
 import Network.TLS.Extra.Cipher
 
 import Network.QUIC.Crypto.Types

@@ -6,8 +6,8 @@ module Network.QUIC.Packet.Decrypt (
     decryptCryptWithKeys,
 ) where
 
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Internal as BS
+import Data.ByteString qualified as BS
+import Data.ByteString.Internal qualified as BS
 import Foreign.Ptr
 import Network.ByteOrder
 

@@ -18,8 +18,8 @@ module Network.QUIC.Connection.StreamTable (
 ) where
 
 import Control.Concurrent.STM
-import qualified Network.QUIC.Types.Int64Map as IntMap
-import qualified Network.QUIC.Types.Int64Set as IntSet
+import Network.QUIC.Types.Int64Map qualified as IntMap
+import Network.QUIC.Types.Int64Set qualified as IntSet
 
 import Network.QUIC.Connection.Misc
 import Network.QUIC.Connection.Queue

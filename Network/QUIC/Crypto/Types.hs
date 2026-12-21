@@ -21,7 +21,7 @@ module Network.QUIC.Crypto.Types (
 ) where
 
 import Data.ByteArray (ScrubbedBytes, convert)
-import qualified Data.ByteString.Char8 as C8
+import Data.ByteString.Char8 qualified as C8
 import Network.TLS hiding (Version)
 import Network.TLS.QUIC
 

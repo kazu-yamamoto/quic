@@ -4,18 +4,18 @@ module PacketSpec where
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (withAsync)
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 import Control.Monad (forM_, forever, replicateM, replicateM_, when)
 import Data.Bits (shiftR, xor, (.&.), (.|.))
-import qualified Data.ByteArray as BA
+import Data.ByteArray qualified as BA
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Internal as BS
+import Data.ByteString qualified as BS
+import Data.ByteString.Internal qualified as BS
 import Data.IORef
 import Data.Tuple (swap)
 import Foreign.Ptr (plusPtr)
 import Network.TLS.Extra.Cipher
-import qualified System.Timeout as Timeout
+import System.Timeout qualified as Timeout
 import Test.Hspec
 
 import Control.Concurrent.STM

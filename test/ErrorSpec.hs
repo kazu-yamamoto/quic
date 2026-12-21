@@ -5,11 +5,11 @@ module ErrorSpec where
 import Control.Concurrent
 import Control.Monad (forever, void)
 import Data.ByteString ()
-import qualified System.Timeout as Timeout
+import System.Timeout qualified as Timeout
 import Test.Hspec
 
 import Network.QUIC
-import qualified Network.QUIC.Client as C
+import Network.QUIC.Client qualified as C
 import Network.QUIC.Internal
 import Network.QUIC.Server
 

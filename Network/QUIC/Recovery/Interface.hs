@@ -10,7 +10,7 @@ module Network.QUIC.Recovery.Interface (
 ) where
 
 import Control.Concurrent.STM
-import qualified Data.Sequence as Seq
+import Data.Sequence qualified as Seq
 import System.Log.FastLogger (LogStr)
 
 import Network.QUIC.Imports

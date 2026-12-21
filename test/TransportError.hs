@@ -7,8 +7,8 @@ module TransportError (
 import Control.Concurrent
 import Control.Monad
 import Data.ByteString ()
-import qualified Data.ByteString as BS
-import qualified Network.TLS as TLS
+import Data.ByteString qualified as BS
+import Network.TLS qualified as TLS
 import Network.TLS.QUIC (ExtensionID (..), ExtensionRaw (..))
 import System.Timeout
 import Test.Hspec

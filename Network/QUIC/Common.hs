@@ -3,7 +3,7 @@
 
 module Network.QUIC.Common where
 
-import qualified Network.Socket as NS
+import Network.Socket qualified as NS
 
 import Control.Concurrent
 import GHC.Conc.Sync
