@@ -25,21 +25,17 @@ spec = do
     let sc0 = sc0'
     describe "Datagram MUST requirements" $ do
         -- "An endpoint that receives a DATAGRAM frame when it has not indicated support via the transport parameter MUST terminate the connection with an error of type PROTOCOL_VIOLATION."
-        it
-            "Server MUST send PROTOCOL_VIOLATION if DATAGRAM received without negotiation"
-            $ do
-                let cc =
-                        testClientConfig
-                            { ccHooks = (ccHooks testClientConfig){onPlainCreated = injectDatagram1RTT}
-                            }
-                testServerExpectError cc sc0 isProtocolViolationReceived
+        it "Server MUST send PROTOCOL_VIOLATION on DATAGRAM not negotiated" $ do
+            let cc =
+                    testClientConfig
+                        { ccHooks = (ccHooks testClientConfig){onPlainCreated = injectDatagram1RTT}
+                        }
+            testServerExpectError cc sc0 isProtocolViolationReceived
 
         -- "An endpoint that receives a DATAGRAM frame when it has not indicated support via the transport parameter MUST terminate the connection with an error of type PROTOCOL_VIOLATION."
-        it
-            "Client MUST send PROTOCOL_VIOLATION if DATAGRAM received without negotiation"
-            $ do
-                let sc = sc0{scHooks = (scHooks sc0){onPlainCreated = injectDatagram1RTT}}
-                testClientExpectError testClientConfig sc isProtocolViolationSent
+        it "Client MUST send PROTOCOL_VIOLATION on DATAGRAM not negotiated" $ do
+            let sc = sc0{scHooks = (scHooks sc0){onPlainCreated = injectDatagram1RTT}}
+            testClientExpectError testClientConfig sc isProtocolViolationSent
 
         -- "Similarly, an endpoint that receives a DATAGRAM frame that is larger than the value it sent in its max_datagram_frame_size transport parameter MUST terminate the connection with an error of type PROTOCOL_VIOLATION."
         it "Rejects DATAGRAM larger than max_datagram_frame_size" $ do
