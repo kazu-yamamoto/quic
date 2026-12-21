@@ -3,5 +3,5 @@ packages: .
 source-repository-package
   type: git
   location: https://github.com/kazu-yamamoto/qmux.git
-  tag: 94e0286771630b5e3f69ffb5e5d74fdfce151bc2
+  tag: 1da8a7cfb6f8e697c0854f2f5bf399e8b198a2ad
   subdir: qmux
