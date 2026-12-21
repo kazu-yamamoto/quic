@@ -5,8 +5,8 @@ module Network.QUIC.Connection.Transport (
     quicTransport,
 ) where
 
-import qualified Control.Exception as E
-import qualified Data.ByteString as BS
+import Control.Exception qualified as E
+import Data.ByteString qualified as BS
 
 import Network.QUIC.Connection.Misc
 import Network.QUIC.Connection.Queue
@@ -18,7 +18,7 @@ import Network.QUIC.Imports
 import Network.QUIC.Parameters
 import Network.QUIC.Recovery.Persistent (getPTO)
 import Network.QUIC.Types
-import qualified Network.Socket as NS
+import Network.Socket qualified as NS
 
 -- | The connection is the one being made: lazily, see 'newConnection'.
 quicTransport :: Connection -> Transport

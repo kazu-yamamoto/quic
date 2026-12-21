@@ -27,7 +27,7 @@ import Network.Control (
 import Network.Socket (SockAddr, Socket)
 import Network.TLS.QUIC
 import System.IO (fixIO)
-import qualified System.ThreadManager as T
+import System.ThreadManager qualified as T
 import System.Watchdog (Watchdog, WatchdogFor (..))
 import System.Watchdog qualified as W
 

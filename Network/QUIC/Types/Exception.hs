@@ -3,7 +3,7 @@ module Network.QUIC.Types.Exception (
     module Network.QUIC.Types.Exception,
 ) where
 
-import qualified Control.Exception as E
+import Control.Exception qualified as E
 
 import Network.QMux.Types.Exception
 import Network.QUIC.Types.Error

@@ -3,7 +3,7 @@ module Network.QUIC.Types.Error (
     cryptoError,
 ) where
 
-import qualified Network.TLS as TLS
+import Network.TLS qualified as TLS
 import Network.TLS.QUIC
 
 import Network.QMux.Types.Error

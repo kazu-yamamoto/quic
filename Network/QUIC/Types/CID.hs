@@ -10,6 +10,7 @@ import Crypto.KDF.HKDF
 import Data.ByteString.Short qualified as Short
 
 import Network.QMux.Types.CID
+import Network.QUIC.Utils (getRandomBytesBS)
 
 makeGenStatelessReset :: IO (CID -> StatelessResetToken)
 makeGenStatelessReset = do
