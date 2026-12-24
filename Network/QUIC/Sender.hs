@@ -235,12 +235,11 @@ accountSent conn pathInfo bytes sentPackets = do
     -- encrypted packets for each set of keys.  If the total
     -- number of encrypted packets with the same key exceeds
     -- the confidentiality limit for the selected AEAD, the
-    -- endpoint MUST stop using those keys."  The way out it
-    -- gives is a key update, which nothing here starts, so
-    -- what is left is the other: "If a key update is not
-    -- possible ... the endpoint MUST stop using the
-    -- connection", and closing with AEAD_LIMIT_REACHED is how
-    -- that section recommends doing it.
+    -- endpoint MUST stop using those keys."  'updateWornKey'
+    -- replaces them long before.  Here the peer has not let it:
+    -- "If a key update is not possible ... the endpoint MUST
+    -- stop using the connection", and closing with
+    -- AEAD_LIMIT_REACHED is how that section recommends doing it.
     let n1rtt =
             length $
                 filter ((== RTT1Level) . spEncryptionLevel) sentPackets

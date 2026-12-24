@@ -27,6 +27,7 @@ module Network.QUIC.Connection.Crypto (
     getCurrentKeyPhase,
     setCurrentKeyPhase,
     initiateKeyUpdate,
+    updateWornKey,
     followKeyPhase,
 ) where
 
@@ -291,9 +292,26 @@ initiateKeyUpdate conn@Connection{..} = do
             (ckp, cpn) <- getCurrentKeyPhase conn
             next <- readIORef $ packetNumber connState
             writeIORef keyUpdateState $ KeyUpdateState True next
+            newKeyPackets conn
             -- The keys of the next phase are ready, made with the current.
             setCurrentKeyPhase conn (not ckp) cpn
             return True
+
+-- | Starting a key update once the key in use has protected half of what it
+--   may (RFC 9001 Sec 6.6), which leaves the other half for the update to
+--   become possible.  To be called by the receiver, as 'followKeyPhase' is.
+updateWornKey :: Connection -> IO ()
+updateWornKey conn@Connection{..} = do
+    protected <- readIORef connKeyPackets
+    cipher <- getCipher conn RTT1Level
+    when (protected >= confidentialityLimit cipher `div` 2) $
+        void $
+            initiateKeyUpdate conn
+
+-- | Counting anew for the next key.  Called before the sender can take that
+--   key, so that none of the packets it protects is missed.
+newKeyPackets :: Connection -> IO ()
+newKeyPackets Connection{..} = atomicWriteIORef connKeyPackets 0
 
 -- | Keeping up with the key phase of a 1-RTT packet the peer sent, which
 --   decrypted with the keys of that phase.
@@ -310,6 +328,7 @@ followKeyPhase conn@Connection{..} nkp pn = do
         -- The peer has started one.  While ours is not followed, a packet
         -- in the other phase is an old one, not a new update.
         | not awaiting && nkp /= ckp && pn > cpn -> do
+            newKeyPackets conn
             setCurrentKeyPhase conn nkp pn
             updateCoder1RTT conn ckp -- ckp is now next
             next <- readIORef $ packetNumber connState
