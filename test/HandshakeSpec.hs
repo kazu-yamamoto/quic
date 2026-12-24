@@ -430,6 +430,13 @@ spec = do
                 testHandshake2 cc sc0{scUse0RTT = True} waitS (FullHandshake, RTT0) True
             it ("updates the keys both ways with " ++ show c) $
                 testKeyUpdates cc sc0 waitS c
+    -- RFC 9001 Sec 6.6: the connection was closed at the limit.
+    describe "a key near the limit of its AEAD" $
+        it "is replaced, and the connection goes on" $
+            testKeyLimit
+                testClientConfig{ccCiphers = [cipher13_AES_128_GCM_SHA256]}
+                sc0
+                waitS
 
 -- | The client sends enough for many packets each way, the server echoes
 --   it back, and both ends must have agreed on the cipher suite.
@@ -508,6 +515,59 @@ testKeyUpdates cc sc waitS c = do
                 when ok $ modifyIORef' ref (+ 1)
                 threadDelay 1000
         withAsync update $ \_ -> body
+
+-- | The keys of both ends, then of the client alone, are taken for almost
+--   worn out: what is left is more than a flow control window, and less
+--   than what is echoed each time.
+testKeyLimit :: ClientConfig -> ServerConfig -> IO () -> IO ()
+testKeyLimit cc sc waitS = do
+    sconn <- newEmptyMVar
+    mvar <- newEmptyMVar
+    r <-
+        Timeout.timeout 30000000 $
+            E.bracket (forkIO $ server sconn mvar) killThread $ \_ -> do
+                waitS
+                C.run cc $ \conn -> do
+                    waitEstablished conn
+                    c <- cipher <$> getConnectionInfo conn
+                    peer <- takeMVar sconn
+                    let maxPackets = confidentialityLimit c
+                        protected x = readIORef $ connKeyPackets x
+                        wear x n = atomicWriteIORef (connKeyPackets x) n
+                    s <- stream conn
+                    replicateM_ 2 $ do
+                        mapM_ (\x -> wear x $ maxPackets - 1000) [conn, peer]
+                        echoed s
+                        mapM_
+                            (\x -> protected x >>= (`shouldSatisfy` (< maxPackets `div` 2)))
+                            [conn, peer]
+                    -- An update the peer starts gives new keys to send with too.
+                    wear conn $ maxPackets - 1000
+                    wear peer $ maxPackets `div` 4
+                    echoed s
+                    protected peer >>= (`shouldSatisfy` (< maxPackets `div` 4))
+                    shutdownStream s
+                    putMVar mvar ()
+    r `shouldBe` Just ()
+  where
+    chunk = BS.pack $ take 4000000 $ cycle [0 .. 250]
+    echoed s = withAsync (sendStream s chunk) $ \a -> do
+        got <- recvN s $ BS.length chunk
+        wait a
+        (got == chunk) `shouldBe` True
+    recvN _ 0 = return BS.empty
+    recvN s n = do
+        bs <- recvStream s n
+        if BS.null bs then return bs else BS.append bs <$> recvN s (n - BS.length bs)
+    server sconn mvar = S.run sc $ \conn -> do
+        waitEstablished conn
+        putMVar sconn conn
+        s <- acceptStream conn
+        let echo = do
+                bs <- recvStream s 65536
+                unless (BS.null bs) $ sendStream s bs >> echo
+        echo
+        takeMVar mvar
 
 recvAllOf :: Stream -> IO BS.ByteString
 recvAllOf s = BS.concat <$> go

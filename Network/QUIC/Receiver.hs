@@ -344,6 +344,8 @@ processDecrypted conn mcidChanged rpkt mplain = do
                         checkMigration conn rpkt sock peersa cidChanged
                 _ -> return ()
             mapM_ (processFrame conn lvl) plainFrames
+            -- After the ACK that may make it possible.
+            when (lvl == RTT1Level) $ updateWornKey conn
             -- What the frames above made us queue, a NEW_CONNECTION_ID
             -- flood in particular, must not pile up for good.
             enforceQueuedControlLimit conn
