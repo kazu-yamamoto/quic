@@ -1,7 +1,7 @@
 module Network.QUIC.Connection.Queue where
 
 import Control.Concurrent.STM
-import Control.Monad (void)
+import Control.Monad (void, when)
 
 import Network.QUIC.Connection.Types
 import Network.QUIC.Recovery (StreamResets)
@@ -125,10 +125,13 @@ takeRetransSTM conn lvl = do
 ----------------------------------------------------------------
 
 takeSendStreamQ :: Connection -> IO TxStreamData
-takeSendStreamQ conn = atomically $ readTQueue $ sharedSendStreamQ $ shared conn
+takeSendStreamQ = atomically . takeSendStreamQSTM
 
 takeSendStreamQSTM :: Connection -> STM TxStreamData
-takeSendStreamQSTM conn = readTQueue $ sharedSendStreamQ $ shared conn
+takeSendStreamQSTM conn = do
+    x <- readTQueue $ sharedSendStreamQ $ shared conn
+    addSendStreamQBytes conn $ negate $ queuedLength x
+    return x
 
 tryPeekSendStreamQ :: Connection -> IO (Maybe TxStreamData)
 tryPeekSendStreamQ conn = atomically $ tryPeekTQueue $ sharedSendStreamQ $ shared conn
@@ -138,14 +141,37 @@ tryPeekSendStreamQ conn = atomically $ tryPeekTQueue $ sharedSendStreamQ $ share
 replaceSendStreamQ :: Connection -> TxStreamData -> IO ()
 replaceSendStreamQ conn rest = atomically $ do
     let q = sharedSendStreamQ $ shared conn
-    _ <- readTQueue q
+    x <- readTQueue q
     unGetTQueue q rest
+    addSendStreamQBytes conn $ queuedLength rest - queuedLength x
 
 putSendStreamQSTM :: Connection -> TxStreamData -> STM ()
-putSendStreamQSTM conn = writeTQueue (sharedSendStreamQ $ shared conn)
+putSendStreamQSTM conn x = do
+    writeTQueue (sharedSendStreamQ $ shared conn) x
+    addSendStreamQBytes conn $ queuedLength x
 
 putSendStreamQ :: Connection -> TxStreamData -> IO ()
-putSendStreamQ conn out = atomically $ writeTQueue (sharedSendStreamQ $ shared conn) out
+putSendStreamQ conn = atomically . putSendStreamQSTM conn
+
+queuedLength :: TxStreamData -> Int
+queuedLength (TxStreamData _ _ _ len _) = len
+
+addSendStreamQBytes :: Connection -> Int -> STM ()
+addSendStreamQBytes conn diff = when (diff /= 0) $ do
+    n <- (+ diff) <$> readTVar bytes
+    writeTVar bytes n
+    full <- readTVar isFull
+    let full'
+            | full = n > maxSendStreamQBytes `div` 2
+            | otherwise = n >= maxSendStreamQBytes
+    when (full' /= full) $ writeTVar isFull full'
+  where
+    bytes = sharedSendStreamQBytes $ shared conn
+    isFull = sharedSendStreamQFull $ shared conn
+
+-- | Waiting until more stream data may be queued.
+waitSendStreamQSTM :: Connection -> STM ()
+waitSendStreamQSTM conn = readTVar (sharedSendStreamQFull $ shared conn) >>= check . not
 
 isEmptyStreamSTM :: Connection -> STM Bool
 isEmptyStreamSTM conn = isEmptyTQueue $ sharedSendStreamQ $ shared conn

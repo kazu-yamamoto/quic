@@ -695,6 +695,12 @@ data Shared = Shared
     -- ^ The reason of a CONNECTION_CLOSE(NO_ERROR) from the peer
     , shared1RTTReady :: IORef Bool
     , sharedSendStreamQ :: SendStreamQ
+    , sharedSendStreamQBytes :: TVar Int
+    -- ^ The octets in 'sharedSendStreamQ'
+    , sharedSendStreamQFull :: TVar Bool
+    -- ^ From 'maxSendStreamQBytes' on, until half of it has been taken.
+    --   Apart from the count, so that what waits for it is not woken by
+    --   every packet.
     }
 
 newShared :: IO Shared
@@ -703,6 +709,8 @@ newShared = do
     sharedCloseReceived <- newTVarIO Nothing
     shared1RTTReady <- newIORef False
     sharedSendStreamQ <- newTQueueIO
+    sharedSendStreamQBytes <- newTVarIO 0
+    sharedSendStreamQFull <- newTVarIO False
     return Shared{..}
 
 ----------------------------------------------------------------
