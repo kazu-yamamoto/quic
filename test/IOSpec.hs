@@ -240,6 +240,52 @@ spec = do
             sent <- txfSent <$> atomically (readConnectionFlowTx clientConn)
             sent - base `shouldBe` 0
             either show (const "sent") res `shouldBe` show StreamIsClosed
+    -- The peer's windows were the only bound, so one that opened them wide
+    -- could have us queue all that the application had to send.
+    describe "the queue of stream data" $ do
+        let chunk = BS.replicate 65536 0
+            chunks = maxSendStreamQBytes `div` BS.length chunk
+            wide = do
+                scq <- makeTestServerConfig
+                (conn, _) <- makeConnections scq Version1
+                s <- addStream conn 0
+                setTxMaxStreamData s $ 2 ^ (60 :: Int)
+                setTxMaxData conn $ 2 ^ (60 :: Int)
+                return (conn, s)
+            soon s dat = do
+                late <- registerDelay 50000
+                sendStreamWith s dat $ readTVar late >>= check
+            fill s = replicateM_ chunks $ sendStream s chunk
+        it "makes a sender wait when full, until half of it is taken" $ do
+            (conn, s) <- wide
+            fill s
+            soon s chunk `shouldReturn` Left ()
+            replicateM_ (chunks `div` 2 - 1) $ takeSendStreamQ conn
+            soon s chunk `shouldReturn` Left ()
+            -- A part of an entry counts too.
+            Just (TxStreamData _ off dats len _) <- tryPeekSendStreamQ conn
+            let rest = map (BS.drop 100) dats
+            replaceSendStreamQ conn $ TxStreamData s (off + 100) rest (len - 100) False
+            soon s chunk `shouldReturn` Left ()
+            void $ takeSendStreamQ conn
+            soon s chunk `shouldReturn` Right ()
+        it "takes one large write whole" $ do
+            (_, s) <- wide
+            soon s (BS.replicate (4 * maxSendStreamQBytes) 0) `shouldReturn` Right ()
+        it "lets go of a sender when its stream is reset" $ do
+            (_, s) <- wide
+            fill s
+            withAsync (sendStream s chunk) $ \a -> do
+                threadDelay 20000
+                resetStream s $ ApplicationProtocolError 0
+                wait a `shouldThrow` (\e -> case e of StreamIsClosed -> True; _ -> False)
+        it "lets go of a sender when the connection ends" $ do
+            (conn, s) <- wide
+            fill s
+            withAsync (sendStream s chunk) $ \a -> do
+                threadDelay 20000
+                setConnectionEnd conn $ E.toException $ ConnectionIsClosed "end"
+                wait a `shouldThrow` (\e -> case e of ConnectionIsClosed _ -> True; _ -> False)
     describe "giving up" $ do
         it "gives up sending when the window stays closed" $ do
             scg <- makeTestServerConfig
