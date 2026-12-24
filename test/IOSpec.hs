@@ -513,6 +513,10 @@ spec = do
         it "follows a client that rebinds" $ testRebindPath cc sc waitS
         it "follows a client back to the address it left" $
             testReturnPath cc sc waitS
+        it "follows a client whose old address is dead at once" $
+            testMoveAtOnce cc sc waitS
+        it "sends no more than three times what came to a spoofed address" $
+            testSpoofedPath cc sc waitS
         it "goes back when the new one is not validated" $
             testSpuriousMigration cc sc waitS 1500000
         -- RFC 9000 Sec 9.3.3.  The new path answers nothing, so a
@@ -2564,6 +2568,59 @@ testSpuriousMigration cc sc waitS within = do
                 _ <- takeMVar paths
                 echo strm "ping3" `shouldReturn` Just "ping3"
                 takeMVar paths `shouldReturn` original
+
+-- | A server pushing a little at a time, to a client which only
+--   acknowledges.
+pushServer :: ServerConfig -> Int -> Int -> IO ()
+pushServer sc siz interval = run sc $ \conn -> do
+    strm <- unidirectionalStream conn
+    let loop = sendStream strm (BS.replicate siz 0) >> threadDelay interval >> loop
+    loop
+
+consumeAtLeast :: Stream -> Int -> IO ()
+consumeAtLeast strm left = when (left > 0) $ do
+    bs <- recvStream strm 16384
+    when (BS.null bs) $ expectationFailure "no enough bytes received"
+    consumeAtLeast strm (left - BS.length bs)
+
+-- | RFC 9000 Sec 8.2.1: one small ACK from the new address does not allow
+--   a full-sized PATH_CHALLENGE.  The sender waited for the credit, then
+--   for a congestion window full of what was lost on the old path, which
+--   only the probe it was to send itself could open.
+testMoveAtOnce :: C.ClientConfig -> ServerConfig -> IO () -> IO ()
+testMoveAtOnce cc sc waitS = do
+    trigger <- newEmptyMVar
+    withPipe (MoveAtOnce trigger) $
+        withAsync (pushServer sc 500 50000) $ \_ -> do
+            waitS
+            C.run cc $ \conn -> do
+                strm <- acceptStream conn
+                consumeAtLeast strm 5000
+                putMVar trigger ()
+                -- 2 s of it; 3 s is what a failed validation takes.
+                Timeout.timeout 2900000 (consumeAtLeast strm 20000)
+                    `shouldReturn` Just ()
+
+-- | RFC 9000 Sec 8: with GSO, all the congestion window allowed went to
+--   an address not validated.
+testSpoofedPath :: C.ClientConfig -> ServerConfig -> IO () -> IO ()
+testSpoofedPath cc sc waitS = do
+    trigger <- newEmptyMVar
+    out <- newIORef 0
+    back <- newIORef 0
+    withPipe (SpoofAside trigger out back) $
+        withAsync (pushServer sc 16384 0) $ \_ -> do
+            waitS
+            C.run cc $ \conn -> do
+                strm <- acceptStream conn
+                consumeAtLeast strm 3000000
+                withAsync (consumeAtLeast strm maxBound) $ \_ -> do
+                    putMVar trigger ()
+                    threadDelay 1000000
+    sent <- readIORef out
+    got <- readIORef back
+    sent `shouldSatisfy` (> 0)
+    got `shouldSatisfy` (<= 3 * sent)
 
 -- | Running a server which answers nothing, for a while.
 withSilentServer :: IO a -> IO a

@@ -73,6 +73,21 @@ getQueuedControls conn = readTVarIO $ queuedControls conn
 isEmptyOutputSTM :: Connection -> STM Bool
 isEmptyOutputSTM conn = isEmptyTQueue $ outputQ conn
 
+-- | Taking the oldest path probe, wherever it is in the queue: it is not to
+--   wait for what is before it.
+takePathProbeSTM :: Connection -> STM Output
+takePathProbeSTM conn = do
+    outs <- flushTQueue (outputQ conn)
+    case break isProbe outs of
+        (before, out : after) -> do
+            mapM_ (writeTQueue (outputQ conn)) $ before ++ after
+            modifyTVar' (queuedControls conn) (subtract $ countControls out)
+            return out
+        _ -> retry
+  where
+    isProbe OutPathProbe{} = True
+    isProbe _ = False
+
 -- | Take the oldest queued retransmission at this level, leaving the rest of
 -- the queue in order.
 --

@@ -34,8 +34,10 @@ module Network.QUIC.Connection.State (
     addPathTxBytes,
     addPathRxBytes,
     setAddressValidated,
+    PathWait (..),
     waitAntiAmplificationFree,
     checkAntiAmplificationFree,
+    antiAmplificationRoom,
 ) where
 
 import Control.Concurrent.STM
@@ -220,25 +222,35 @@ setAddressValidated PathInfo{..} = atomically $ writeTVar addressValidated True
 
 -- Three times rule for anti amplification
 
--- | 'False' if the connection ends before the path is free.
-waitAntiAmplificationFree :: Connection -> PathInfo -> Int -> IO Bool
-waitAntiAmplificationFree conn@Connection{..} pathInfo siz = do
+-- | What waiting for a path to be free ended with.
+data PathWait a
+    = PathFree
+    | -- | Gone back from: the path in use is another.
+      PathGone
+    | ConnectionOver
+    | -- | The action given, tried while waiting, succeeded.
+      Meanwhile a
+
+waitAntiAmplificationFree
+    :: Connection -> PathInfo -> Int -> STM a -> IO (PathWait a)
+waitAntiAmplificationFree conn@Connection{..} pathInfo siz meanwhile = do
     ok <- checkAntiAmplificationFree pathInfo siz
     if ok
-        then return True
+        then return PathFree
         else do
             beforeAntiAmp connLDCC
             atomically $
-                (True <$ (checkAntiAmplificationFreeSTM pathInfo siz >>= check))
-                    `orElse` (False <$ connectionEndedSTM conn)
+                (PathFree <$ (checkAntiAmplificationFreeSTM pathInfo siz >>= check))
+                    `orElse` (PathGone <$ (readTVar (pathAbandoned pathInfo) >>= check))
+                    `orElse` (ConnectionOver <$ connectionEndedSTM conn)
+                    `orElse` (Meanwhile <$> meanwhile)
 
 -- setLossDetectionTimer is called eventually.
 
 checkAntiAmplificationFreeSTM :: PathInfo -> Int -> STM Bool
 checkAntiAmplificationFreeSTM PathInfo{..} siz = do
     validated <- readTVar addressValidated
-    abandoned <- readTVar pathAbandoned
-    if validated || abandoned
+    if validated
         then return True
         else do
             tx <- readTVar pathBytesTx
@@ -248,3 +260,13 @@ checkAntiAmplificationFreeSTM PathInfo{..} siz = do
 checkAntiAmplificationFree :: PathInfo -> Int -> IO Bool
 checkAntiAmplificationFree pathInfo siz =
     atomically $ checkAntiAmplificationFreeSTM pathInfo siz
+
+-- | How many octets the path may be sent now, 'maxBound' if not limited.
+antiAmplificationRoom :: Connection -> PathInfo -> IO Int
+antiAmplificationRoom conn PathInfo{..}
+    | isClient conn = return maxBound
+    | otherwise = atomically $ do
+        validated <- readTVar addressValidated
+        tx <- readTVar pathBytesTx
+        rx <- readTVar pathBytesRx
+        return $ if validated then maxBound else fromIntegral $ 3 * rx - tx

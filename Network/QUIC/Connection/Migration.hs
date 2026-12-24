@@ -376,22 +376,28 @@ isStatelessRestTokenValid Connection{..} srt = srtCheck <$> readTVarIO peerCIDDB
 -- | Validating the path, and whether it was validated.  False when no
 --   PATH_RESPONSE came in time: the validation is abandoned.
 validatePath :: Connection -> PathInfo -> Maybe CIDInfo -> IO Bool
-validatePath conn pathInfo Nothing = do
+validatePath conn pathInfo mcidInfo =
+    validatePath' conn pathInfo mcidInfo <* migrationOver conn
+
+-- | 'validatePath' without letting another migration start.
+validatePath' :: Connection -> PathInfo -> Maybe CIDInfo -> IO Bool
+validatePath' conn pathInfo Nothing = do
     pdat <- newPathData
     setChallenges conn pathInfo pdat
     putOutput conn $ challengeOutput conn pathInfo [PathChallenge pdat]
-    waitResponse conn pathInfo
-validatePath conn pathInfo (Just cidInfo)
+    ok <- waitResponse conn pathInfo
+    -- RFC 9000 Sec 8.2.1: a challenge short of the full size says nothing
+    -- of the path's MTU, so a second one follows, now free to be of it.
+    short <- atomically $ swapTVar (pathProbedShort pathInfo) False
+    if ok && short then validatePath' conn pathInfo Nothing else return ok
+validatePath' conn pathInfo (Just cidInfo)
     -- RFC 9000 Sec 9.5: the CID of the old path is kept for it until the
     -- new one is validated, so that no CID is sent on both.
     | isServer conn = do
-        pdat <- newPathData
-        setChallenges conn pathInfo pdat
-        putOutput conn $ challengeOutput conn pathInfo [PathChallenge pdat]
-        ok <- waitResponse conn pathInfo
+        ok <- validatePath' conn pathInfo Nothing
         when ok $ retirePeerCIDOnce conn $ cidInfoSeq cidInfo
         return ok
-validatePath conn pathInfo (Just cidInfo) = do
+validatePath' conn pathInfo (Just cidInfo) = do
     pdat <- newPathData
     setChallenges conn pathInfo pdat
     let retiredSeqNum = cidInfoSeq cidInfo
@@ -431,11 +437,13 @@ validateMigration conn pathInfo cidChanged = do
     oldChallenge <- newPathData
     putOutput conn $
         OutPathProbe oldPathInfo (cidInfoCID <$> mold) [PathChallenge oldChallenge]
-    ok <- validatePath conn pathInfo mold
+    ok <- validatePath' conn pathInfo mold
     unless ok $ do
         -- Sec 9.3.2: back to the last validated address.  The one that
         -- failed is forgotten, so that a packet from it starts afresh.
-        restorePathInfo conn oldPathInfo
+        -- Done already if the peer was heard on the old path.
+        abandoned <- readTVarIO $ pathAbandoned pathInfo
+        unless abandoned $ restorePathInfo conn oldPathInfo
         case mold of
             Nothing -> return ()
             Just old -> do
@@ -451,7 +459,12 @@ validateMigration conn pathInfo cidChanged = do
                 case mspurious of
                     Nothing -> return ()
                     Just spurious -> retirePeerCIDOnce conn $ cidInfoSeq spurious
+    migrationOver conn
     return ok
+
+-- | Letting the next migration start, once this one has settled the path.
+migrationOver :: Connection -> IO ()
+migrationOver Connection{..} = atomically $ writeTVar migrationState NonMigration
 
 -- | Retiring the peer's CID and sending RETIRE_CONNECTION_ID, unless it
 --   has been retired already.
@@ -491,11 +504,10 @@ claimMigration :: Connection -> IO Bool
 claimMigration Connection{..} = atomically $ do
     s <- readTVar migrationState
     case s of
-        SendChallenge{} -> return False
-        MigrationStarted -> return False
-        _ -> do
+        NonMigration -> do
             writeTVar migrationState MigrationStarted
             return True
+        _ -> return False
 
 -- | Waiting for the PATH_RESPONSE, for three times the larger of the PTO
 --   and the PTO of a new path (RFC 9000 Sec 8.2.4).  It used to wait for
@@ -521,7 +533,7 @@ waitResponse conn@Connection{..} pathInfo = do
                 ended <- isJust <$> readTVar connEnd
                 if state == RecvResponse || state == MigrationAbandoned || timedOut || ended
                     then do
-                        writeTVar migrationState NonMigration
+                        writeTVar migrationState MigrationStarted
                         return $ Just (state == RecvResponse)
                     else if resend then return Nothing else retry
             case r of

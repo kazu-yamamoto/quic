@@ -262,15 +262,15 @@ resetDealyedAck Connection{..} =
 ----------------------------------------------------------------
 
 -- | Sending with UDP GSO, where the platform has it and it is wanted, to
---   the socket and the address the action gives at the time.  Its buffer
+--   the socket and the address the action gives for the path.  Its buffer
 --   is freed with the connection.
-setupGSO :: Connection -> Bool -> IO (Socket, SockAddr) -> IO ()
+setupGSO :: Connection -> Bool -> (PathInfo -> IO (Socket, SockAddr)) -> IO ()
 setupGSO conn use target = case udpGSO of
     Just gso | use -> do
         buf <- mallocBytes gsoBufferSize
         addResource conn $ free buf
-        let send b len seg = do
-                (s, sa) <- target
+        let send pathInfo b len seg = do
+                (s, sa) <- target pathInfo
                 gso s sa b len seg
         writeIORef (connGSO conn) $ Just $ GSO send $ SizedBuffer buf gsoBufferSize
     _ -> return ()

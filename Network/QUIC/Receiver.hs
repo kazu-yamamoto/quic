@@ -336,15 +336,17 @@ processDecrypted conn mcidChanged rpkt mplain = do
             when (lvl == RTT1Level) $
                 followKeyPhase conn (flags `testBit` 2) plainPacketNumber
             checkRetireOfArrivalCID conn hdr plainFrames
+            -- Before the frames, so that what they are answered with goes
+            -- back to a peer heard on the old path again.
+            case (mcidChanged, rpPeerAddr rpkt) of
+                (Just cidChanged, Just (sock, peersa))
+                    | largest && any (not . isProbing) plainFrames ->
+                        checkMigration conn rpkt sock peersa cidChanged
+                _ -> return ()
             mapM_ (processFrame conn lvl) plainFrames
             -- What the frames above made us queue, a NEW_CONNECTION_ID
             -- flood in particular, must not pile up for good.
             enforceQueuedControlLimit conn
-            case (mcidChanged, rpPeerAddr rpkt) of
-                (Just cidChanged, Just (sock, peersa))
-                    | largest && any (not . isProbing) plainFrames ->
-                        checkMigration conn (headerMyCID hdr) sock peersa cidChanged
-                _ -> return ()
             when ackEli $ do
                 case lvl of
                     RTT0Level -> return ()
@@ -464,17 +466,20 @@ deliverStream conn found strm =
 --   carries a non-probing frame and is the largest so far comes from a new
 --   address.  Nothing before decryption: anyone who has seen the CID can
 --   send a packet from anywhere.
-checkMigration :: Connection -> CID -> Socket -> SockAddr -> Bool -> IO ()
-checkMigration conn dCID sock peersa cidChanged = do
+checkMigration
+    :: Connection -> ReceivedPacket -> Socket -> SockAddr -> Bool -> IO ()
+checkMigration conn rpkt sock peersa cidChanged = do
     mPathInfo <- findPathInfo conn peersa
     current <- peerSockAddr <$> getPathInfo conn
     case mPathInfo of
         Just _ | peersa == current -> return ()
         -- The previous path: the peer is still there if the new one is
         -- being validated, and has come back to it if not.
-        Just _ -> do
+        Just previous -> do
             abandoned <- abandonMigration conn
-            unless abandoned migrate
+            -- Here rather than in the thread validating the path: the next
+            -- packet would be taken for one more migration until it did.
+            if abandoned then restorePathInfo conn previous else migrate
         Nothing -> migrate
   where
     -- Claimed before the thread rather than inside it, so that a peer
@@ -484,7 +489,7 @@ checkMigration conn dCID sock peersa cidChanged = do
         claimed <- claimMigration conn
         when claimed $
             forkManaged conn "QUIC migration" $
-                onClientMigration conn dCID sock peersa cidChanged
+                onClientMigration conn rpkt sock peersa cidChanged
 
 -- | Frames that do not move the peer (RFC 9000 Sec 9.1).
 isProbing :: Frame -> Bool
@@ -495,13 +500,17 @@ isProbing NewConnectionID{} = True
 isProbing _ = False
 
 -- | Carry out the migration the caller has claimed with 'claimMigration'.
-onClientMigration :: Connection -> CID -> Socket -> SockAddr -> Bool -> IO ()
-onClientMigration conn newdCID sock peersa cidChanged = handleLogUnit logAction $ do
+onClientMigration
+    :: Connection -> ReceivedPacket -> Socket -> SockAddr -> Bool -> IO ()
+onClientMigration conn rpkt sock peersa cidChanged = handleLogUnit logAction $ do
     -- fixme: should not block
-    let msg = "Migration: " <> bhow peersa <> " (" <> bhow newdCID <> ")"
+    let CryptPacket hdr _ = rpCryptPacket rpkt
+        newdCID = headerMyCID hdr
+        msg = "Migration: " <> bhow peersa <> " (" <> bhow newdCID <> ")"
     qlogDebug conn $ Debug $ toLogStr msg
     connDebugLog conn $ "debug: onClientMigration: " <> msg
-    pathInfo <- newPathInfoOn sock peersa
+    -- What moved the peer earns the new path its first credit.
+    pathInfo <- newPathInfoOn sock (rpReceivedBytes rpkt) peersa
     ok <- validateMigration conn pathInfo cidChanged
     unless ok $
         connDebugLog conn $

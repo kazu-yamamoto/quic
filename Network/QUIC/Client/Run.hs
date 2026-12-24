@@ -286,9 +286,8 @@ createClientConnection conf@ClientConfig{..} verInfo = do
                     genSRT
             flip E.onException (setDead conn >> freeResources conn) $ do
                 setSockConnected conn ccSockConnected
-                setupGSO conn ccUseGSO $ do
+                setupGSO conn ccUseGSO $ \pinfo -> do
                     (s, _) <- readIORef sref
-                    PeerInfo pinfo _ <- readIORef piref
                     return (s, peerSockAddr pinfo)
                 -- What RFC 9000 Sec 7.4.1 has a client remember, for 0-RTT
                 -- alone.
