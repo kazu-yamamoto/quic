@@ -179,6 +179,14 @@ data Scenario
       --   datagrams through another socket, which answers; once the second
       --   is, through the first one again: a move and a return.
       MoveAndBack (MVar ()) (MVar ())
+    | -- | Once the MVar is filled, relay the client's datagrams through
+      --   another socket, the first one dead both ways from then on: a NAT
+      --   that forgot the old mapping.
+      MoveAtOnce (MVar ())
+    | -- | Once the MVar is filled, send the client's short-header datagrams
+      --   from another socket until 3000 octets have gone, then none, and
+      --   answer nothing: the octets each way there.
+      SpoofAside (MVar ()) (IORef Int) (IORef Int)
 
 withPipe :: Scenario -> IO () -> IO ()
 withPipe = withPipeWith False
@@ -318,6 +326,9 @@ withPipeWith stray scenario body = do
                             n <- atomicModifyIORef' irefC $ \x -> (x + 1, x)
                             dropPacket <- shouldDrop scenario True n
                             let isCC = BS.length bs1 < 200
+                            spoofed <- case scenario of
+                                SpoofAside _ out _ -> (>= 3000) <$> readIORef out
+                                _ -> return False
                             aside <- case scenario of
                                 ForwardAside trigger
                                     | BS.head bs1 .&. 0x80 == 0 ->
@@ -332,12 +343,19 @@ withPipeWith stray scenario body = do
                                         b <- isJust <$> tryTakeMVar back
                                         when b $ writeIORef movedRef False
                                         readIORef movedRef
+                                MoveAtOnce trigger -> isJust <$> tryReadMVar trigger
+                                SpoofAside trigger out _
+                                    | BS.head bs1 .&. 0x80 == 0 -> do
+                                        t <- isJust <$> tryReadMVar trigger
+                                        when (t && not spoofed) $
+                                            modifyIORef' out (+ BS.length bs1)
+                                        return t
                                 _ -> return False
                             let (sock, dst) = case (aside, m6) of
                                     (True, Just (s6, sa6)) -> (s6, sa6)
                                     (True, Nothing) -> (sockA, saS)
                                     _ -> (sockS, saS)
-                            when (isCC || not dropPacket) $
+                            when (not spoofed && (isCC || not dropPacket)) $
                                 delayIf (shouldDelay scenario True n) $
                                     void $
                                         sendTo sock bs1 dst
@@ -350,6 +368,8 @@ withPipeWith stray scenario body = do
             dropPacket <- shouldDrop scenario False n
             silenced <- case scenario of
                 SilenceServer trigger -> isJust <$> tryReadMVar trigger
+                MoveAtOnce trigger -> isJust <$> tryReadMVar trigger
+                SpoofAside trigger _ _ -> isJust <$> tryReadMVar trigger
                 _ -> return False
             let isCC = BS.length bs < 200
             when (not silenced && (isCC || not dropPacket)) $ do
@@ -358,6 +378,11 @@ withPipeWith stray scenario body = do
                     Nothing -> return ()
                     Just sa ->
                         delayIf (shouldDelay scenario False n) $ void $ sendTo sockC bs sa
+        let relayAside = relayLoop stop sockA $ \(bs, _) -> do
+                mpeer <- readIORef peerRef
+                case mpeer of
+                    Nothing -> return ()
+                    Just sa -> void $ sendTo sockC bs sa
         tid2 <- forkIO $ case scenario of
             InjectToClient trigger mk -> do
                 takeMVar trigger
@@ -366,11 +391,10 @@ withPipeWith stray scenario body = do
                 bs <- mk dcid scid
                 void $ sendTo sockC bs sa
             -- What the server sends to the other socket goes to the client.
-            MoveAndBack _ _ -> relayLoop stop sockA $ \(bs, _) -> do
-                mpeer <- readIORef peerRef
-                case mpeer of
-                    Nothing -> return ()
-                    Just sa -> void $ sendTo sockC bs sa
+            MoveAndBack _ _ -> relayAside
+            MoveAtOnce _ -> relayAside
+            SpoofAside _ _ back -> relayLoop stop sockA $ \(bs, _) ->
+                modifyIORef' back (+ BS.length bs)
             _ -> return ()
         return (stop, tid0, tid1, tid2)
     -- Telling these threads to stop rather than killing them: a thread

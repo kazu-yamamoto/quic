@@ -7,11 +7,13 @@ import Control.Concurrent.Async (concurrently, mapConcurrently, wait, withAsync)
 import Control.Concurrent.STM
 import Control.Exception qualified as E
 import Control.Monad (forM, forM_, void)
+import Data.ByteArray qualified as BA
 import Data.ByteString qualified as BS
 import Data.ByteString.Short qualified as Short
 import Data.Int (Int64)
 import Network.Control (txfLimit)
 import Network.Socket (connect, getSocketName, withFdSocket)
+import Network.TLS.Extra.Cipher (cipher13_AES_128_GCM_SHA256)
 import System.Timeout qualified as T
 import Test.Hspec
 
@@ -138,7 +140,7 @@ spec = do
 
     -- The PTO probe is for the path in use.  A PATH_CHALLENGE for another
     -- path took it, and the probe went to that path instead.
-    describe "a path probe" $
+    describe "a path probe" $ do
         it "leaves a pending PTO probe for the path in use" $ do
             (_, serverConn) <- makeConnections serverConf Version1
             let ldcc = connLDCC serverConn
@@ -150,6 +152,35 @@ spec = do
             pdat <- newPathData
             sendOutput serverConn $ OutPathProbe pathInfo Nothing [PathChallenge pdat]
             atomically (isEmptyPingSTM ldcc) `shouldReturn` False
+
+        let sendProbe received = do
+                (_, serverConn) <- makeConnections serverConf Version1
+                -- The window is shut: 'setInitialCongestionWindow' is not called.
+                setCipher serverConn RTT1Level cipher13_AES_128_GCM_SHA256
+                let secret = BA.convert . BS.replicate 32
+                initializeCoder1RTT
+                    serverConn
+                    (ClientTrafficSecret $ secret 1, ServerTrafficSecret $ secret 2)
+                peersa <- peerSockAddr <$> getPathInfo serverConn
+                sock <- getSocket serverConn
+                pathInfo <- newPathInfoOn sock received peersa
+                pdat <- newPathData
+                r <-
+                    T.timeout 2000000 $
+                        sendOutput serverConn $
+                            OutPathProbe pathInfo Nothing [PathChallenge pdat]
+                r `shouldBe` Just ()
+                (,)
+                    <$> readTVarIO (pathBytesTx pathInfo)
+                    <*> readTVarIO (pathProbedShort pathInfo)
+        it "goes out though the congestion window is shut" $ do
+            (sent, short) <- sendProbe 2000
+            sent `shouldSatisfy` (>= 1200)
+            short `shouldBe` False
+        it "goes out short when the path may not be sent the full size" $ do
+            (sent, short) <- sendProbe 32
+            sent `shouldSatisfy` (\n -> 0 < n && n <= 96)
+            short `shouldBe` True
 
     -- RFC 9001 Sec 4.6.2: a stream opened as 0-RTT is found rejected is
     -- held to the server's new limit too.  It read the old parameters,

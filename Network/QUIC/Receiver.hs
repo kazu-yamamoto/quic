@@ -343,7 +343,7 @@ processDecrypted conn mcidChanged rpkt mplain = do
             case (mcidChanged, rpPeerAddr rpkt) of
                 (Just cidChanged, Just (sock, peersa))
                     | largest && any (not . isProbing) plainFrames ->
-                        checkMigration conn (headerMyCID hdr) sock peersa cidChanged
+                        checkMigration conn rpkt sock peersa cidChanged
                 _ -> return ()
             when ackEli $ do
                 case lvl of
@@ -464,8 +464,9 @@ deliverStream conn found strm =
 --   carries a non-probing frame and is the largest so far comes from a new
 --   address.  Nothing before decryption: anyone who has seen the CID can
 --   send a packet from anywhere.
-checkMigration :: Connection -> CID -> Socket -> SockAddr -> Bool -> IO ()
-checkMigration conn dCID sock peersa cidChanged = do
+checkMigration
+    :: Connection -> ReceivedPacket -> Socket -> SockAddr -> Bool -> IO ()
+checkMigration conn rpkt sock peersa cidChanged = do
     mPathInfo <- findPathInfo conn peersa
     current <- peerSockAddr <$> getPathInfo conn
     case mPathInfo of
@@ -484,7 +485,7 @@ checkMigration conn dCID sock peersa cidChanged = do
         claimed <- claimMigration conn
         when claimed $
             forkManaged conn "QUIC migration" $
-                onClientMigration conn dCID sock peersa cidChanged
+                onClientMigration conn rpkt sock peersa cidChanged
 
 -- | Frames that do not move the peer (RFC 9000 Sec 9.1).
 isProbing :: Frame -> Bool
@@ -495,13 +496,17 @@ isProbing NewConnectionID{} = True
 isProbing _ = False
 
 -- | Carry out the migration the caller has claimed with 'claimMigration'.
-onClientMigration :: Connection -> CID -> Socket -> SockAddr -> Bool -> IO ()
-onClientMigration conn newdCID sock peersa cidChanged = handleLogUnit logAction $ do
+onClientMigration
+    :: Connection -> ReceivedPacket -> Socket -> SockAddr -> Bool -> IO ()
+onClientMigration conn rpkt sock peersa cidChanged = handleLogUnit logAction $ do
     -- fixme: should not block
-    let msg = "Migration: " <> bhow peersa <> " (" <> bhow newdCID <> ")"
+    let CryptPacket hdr _ = rpCryptPacket rpkt
+        newdCID = headerMyCID hdr
+        msg = "Migration: " <> bhow peersa <> " (" <> bhow newdCID <> ")"
     qlogDebug conn $ Debug $ toLogStr msg
     connDebugLog conn $ "debug: onClientMigration: " <> msg
-    pathInfo <- newPathInfoOn sock peersa
+    -- What moved the peer earns the new path its first credit.
+    pathInfo <- newPathInfoOn sock (rpReceivedBytes rpkt) peersa
     ok <- validateMigration conn pathInfo cidChanged
     unless ok $
         connDebugLog conn $

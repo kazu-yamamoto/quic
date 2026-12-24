@@ -36,6 +36,7 @@ module Network.QUIC.Connection.State (
     setAddressValidated,
     waitAntiAmplificationFree,
     checkAntiAmplificationFree,
+    antiAmplificationRoom,
 ) where
 
 import Control.Concurrent.STM
@@ -220,17 +221,20 @@ setAddressValidated PathInfo{..} = atomically $ writeTVar addressValidated True
 
 -- Three times rule for anti amplification
 
--- | 'False' if the connection ends before the path is free.
-waitAntiAmplificationFree :: Connection -> PathInfo -> Int -> IO Bool
-waitAntiAmplificationFree conn@Connection{..} pathInfo siz = do
+-- | 'False' if the connection ends before the path is free.  'Left' if
+--   the 'STM' action, tried while waiting, succeeds first.
+waitAntiAmplificationFree
+    :: Connection -> PathInfo -> Int -> STM a -> IO (Either a Bool)
+waitAntiAmplificationFree conn@Connection{..} pathInfo siz meanwhile = do
     ok <- checkAntiAmplificationFree pathInfo siz
     if ok
-        then return True
+        then return $ Right True
         else do
             beforeAntiAmp connLDCC
             atomically $
-                (True <$ (checkAntiAmplificationFreeSTM pathInfo siz >>= check))
-                    `orElse` (False <$ connectionEndedSTM conn)
+                (Right True <$ (checkAntiAmplificationFreeSTM pathInfo siz >>= check))
+                    `orElse` (Right False <$ connectionEndedSTM conn)
+                    `orElse` (Left <$> meanwhile)
 
 -- setLossDetectionTimer is called eventually.
 
@@ -248,3 +252,13 @@ checkAntiAmplificationFreeSTM PathInfo{..} siz = do
 checkAntiAmplificationFree :: PathInfo -> Int -> IO Bool
 checkAntiAmplificationFree pathInfo siz =
     atomically $ checkAntiAmplificationFreeSTM pathInfo siz
+
+-- | How many octets the path may be sent now, 'maxBound' if not limited.
+antiAmplificationRoom :: Connection -> PathInfo -> IO Int
+antiAmplificationRoom conn PathInfo{..}
+    | isClient conn = return maxBound
+    | otherwise = atomically $ do
+        validated <- readTVar addressValidated
+        tx <- readTVar pathBytesTx
+        rx <- readTVar pathBytesRx
+        return $ if validated then maxBound else fromIntegral $ 3 * rx - tx

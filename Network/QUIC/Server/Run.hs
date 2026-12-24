@@ -361,7 +361,7 @@ createServerConnection
 createServerConnection conf@ServerConfig{..} dispatch Accept{..} = do
     retire0 <- newTVarIO False
     sref <- newIORef (accMySocket, retire0)
-    pathInfo <- newPathInfoOn accMySocket accPeerSockAddr
+    pathInfo <- newPathInfoOn accMySocket 0 accPeerSockAddr
     piref <- newIORef $ PeerInfo pathInfo Nothing
     let send buf siz = void $ do
             PeerInfo pinfo _ <- readIORef piref
@@ -402,8 +402,7 @@ createServerConnection conf@ServerConfig{..} dispatch Accept{..} = do
                 recv
                 (genStatelessReset dispatch)
         flip E.onException (setDead conn >> freeResources conn) $ do
-            setupGSO conn scUseGSO $ do
-                PeerInfo pinfo _ <- readIORef piref
+            setupGSO conn scUseGSO $ \pinfo -> do
                 sock <- maybe (fst <$> readIORef sref) return $ pathSocket pinfo
                 return (sock, peerSockAddr pinfo)
             let cid = fromMaybe ocid $ retrySrcCID accMyAuthCIDs

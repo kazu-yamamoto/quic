@@ -251,9 +251,9 @@ newOpenedStreams conc = OpenedStreams (currentStream conc) IntSet.empty
 
 type Send = Buffer -> Int -> IO ()
 
--- | Sending a buffer as datagrams of the given size (UDP GSO): the
+-- | Sending a buffer as datagrams of the given size (UDP GSO): the path, the
 --   buffer, its length and the size.  The last datagram may be shorter.
-type SendGSO = Buffer -> Int -> Int -> IO ()
+type SendGSO = PathInfo -> Buffer -> Int -> Int -> IO ()
 
 -- | UDP GSO in use: how to send, and the buffer it sends from.
 data GSO = GSO SendGSO SizedBuffer
@@ -282,6 +282,9 @@ data PathInfo = PathInfo
     , pathBytesTx :: TVar Int64 -- TVar for anti amplification
     , pathBytesRx :: TVar Int64 -- TVar for anti amplification
     , addressValidated :: TVar Bool
+    , pathProbedShort :: TVar Bool
+    -- ^ A challenge went out short of the full size, for want of
+    --   anti-amplification credit.
     , pathAbandoned :: TVar Bool
     -- ^ Gone back from: a send waiting for its anti-amplification
     --   credit goes to the path now in use instead.
@@ -291,17 +294,18 @@ data PathInfo = PathInfo
     }
 
 newPathInfo :: SockAddr -> IO PathInfo
-newPathInfo = newPathInfo' Nothing
+newPathInfo = newPathInfo' Nothing 0
 
 -- | A server's path, on the socket its packets came in on.
-newPathInfoOn :: Socket -> SockAddr -> IO PathInfo
-newPathInfoOn = newPathInfo' . Just
+newPathInfoOn :: Socket -> Int -> SockAddr -> IO PathInfo
+newPathInfoOn sock = newPathInfo' $ Just sock
 
-newPathInfo' :: Maybe Socket -> SockAddr -> IO PathInfo
-newPathInfo' pathSocket peerSockAddr = do
+newPathInfo' :: Maybe Socket -> Int -> SockAddr -> IO PathInfo
+newPathInfo' pathSocket received peerSockAddr = do
     pathBytesTx <- newTVarIO 0
-    pathBytesRx <- newTVarIO 0
+    pathBytesRx <- newTVarIO $ fromIntegral received
     addressValidated <- newTVarIO False
+    pathProbedShort <- newTVarIO False
     pathAbandoned <- newTVarIO False
     return PathInfo{..}
 

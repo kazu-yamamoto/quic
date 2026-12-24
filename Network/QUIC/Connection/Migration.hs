@@ -380,15 +380,16 @@ validatePath conn pathInfo Nothing = do
     pdat <- newPathData
     setChallenges conn pathInfo pdat
     putOutput conn $ challengeOutput conn pathInfo [PathChallenge pdat]
-    waitResponse conn pathInfo
+    ok <- waitResponse conn pathInfo
+    -- RFC 9000 Sec 8.2.1: a challenge short of the full size says nothing
+    -- of the path's MTU, so a second one follows, now free to be of it.
+    short <- atomically $ swapTVar (pathProbedShort pathInfo) False
+    if ok && short then validatePath conn pathInfo Nothing else return ok
 validatePath conn pathInfo (Just cidInfo)
     -- RFC 9000 Sec 9.5: the CID of the old path is kept for it until the
     -- new one is validated, so that no CID is sent on both.
     | isServer conn = do
-        pdat <- newPathData
-        setChallenges conn pathInfo pdat
-        putOutput conn $ challengeOutput conn pathInfo [PathChallenge pdat]
-        ok <- waitResponse conn pathInfo
+        ok <- validatePath conn pathInfo Nothing
         when ok $ retirePeerCIDOnce conn $ cidInfoSeq cidInfo
         return ok
 validatePath conn pathInfo (Just cidInfo) = do

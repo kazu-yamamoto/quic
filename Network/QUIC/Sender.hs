@@ -15,6 +15,7 @@ module Network.QUIC.Sender (
 import Control.Concurrent.STM
 import Control.Exception qualified as E
 import Data.ByteString qualified as BS
+import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Ptr (plusPtr)
 import Network.Socket qualified as NS
 
@@ -48,12 +49,8 @@ cryptoFrame conn crypto lvl = do
 ----------------------------------------------------------------
 
 sendPacket :: Connection -> [SentPacket] -> IO ()
-sendPacket conn = sendPacketTo conn Nothing
-
--- | Sending to the path in use, or to the one given.
-sendPacketTo :: Connection -> Maybe PathInfo -> [SentPacket] -> IO ()
-sendPacketTo _ _ [] = return ()
-sendPacketTo conn mdst spkts0 = getMaxPacketSize conn >>= go
+sendPacket _ [] = return ()
+sendPacket conn spkts0 = getMaxPacketSize conn >>= go
   where
     ldcc = connLDCC conn
     -- RFC 9002 section 7: "packets containing only ACK frames do not count
@@ -72,24 +69,20 @@ sendPacketTo conn mdst spkts0 = getMaxPacketSize conn >>= go
     -- ack-eliciting and so is not a probe; twenty seconds later the idle
     -- timeout ends it.
     ackOnly = all (not . spAckEliciting) spkts0
-    waitWindow maxSiz = case mdst of
-        _ | ackOnly -> return Nothing
-        -- For another path: the PTO probe is for the path in use, so
-        -- it is left for that and only the window is waited for.
-        Just _ -> Nothing <$ checkWindowOpenSTM ldcc maxSiz
-        Nothing ->
+    waitWindow maxSiz
+        | ackOnly = return Nothing
+        | otherwise =
             (Just <$> takePingSTM ldcc)
                 `orElse` (Nothing <$ checkWindowOpenSTM ldcc maxSiz)
     go maxSiz = do
         -- Once the connection has ended, nothing acknowledges the bytes in
         -- flight and the window stays shut: what does not fit is dropped.
-        emx <-
+        r <-
             atomically $
-                (Right <$> waitWindow maxSiz)
-                    `orElse` (Left () <$ connectionEndedSTM conn)
-        case emx of
-            Left () -> return ()
-            Right mx -> send1 maxSiz mx
+                (send1 maxSiz <$> waitWindow maxSiz)
+                    `orElse` (return () <$ connectionEndedSTM conn)
+                    `orElse` ((>> go maxSiz) . sendOutput conn <$> takePathProbeSTM conn)
+        r
     send1 maxSiz mx =
         case mx of
             -- A PTO probe is the one packet allowed past a full congestion
@@ -116,38 +109,38 @@ sendPacketTo conn mdst spkts0 = getMaxPacketSize conn >>= go
                 , not (any (\p -> spEncryptionLevel p == lvl && spAckEliciting p) spkts0) -> do
                     sendPingPacket conn lvl
                     go maxSiz
-            _ -> sendBuilt conn mdst maxSiz mx spkts0
+            _ -> sendBuilt conn maxSiz mx spkts0
 
 -- | Sending packets built from the given ones, the congestion window
 --   already waited for; with the level of the PTO probe they are, if so.
 sendBuilt
     :: Connection
-    -> Maybe PathInfo
     -> Int
     -> Maybe EncryptionLevel
     -> [SentPacket]
     -> IO ()
-sendBuilt _ _ _ _ [] = return ()
-sendBuilt conn mdst maxSiz mx (spkt0 : spkts0) = do
+sendBuilt _ _ _ [] = return ()
+sendBuilt conn maxSiz mx (spkt0 : spkts0) = do
     when (isJust mx) $ qlogDebug conn $ Debug "probe new"
     (sentPackets, leftsiz) <- buildPackets buf0 bufsiz0 maxSiz spkt0 spkts0 id
     let bytes = bufsiz0 - leftsiz
-    pathInfo <- maybe (getPathInfo conn) return mdst
+    pathInfo <- getPathInfo conn
     free <-
         if isServer conn
-            then waitAntiAmplificationFree conn pathInfo bytes
+            then waitFree pathInfo bytes
             else return True
     -- If the secret of this level (e.g. HandshakeLevel)
     -- is already dropped, bytes is 0.
     when (free && bytes > 0) $ do
-        send pathInfo buf0 bytes
+        sendOrLose conn $ connSend conn buf0 bytes
         accountSent conn pathInfo bytes sentPackets
   where
-    send pathInfo buf bytes = sendOrLose conn $ case mdst of
-        Nothing -> connSend conn buf bytes
-        Just _ -> do
-            s <- maybe (getSocket conn) return $ pathSocket pathInfo
-            void $ NS.sendBufTo s buf bytes $ peerSockAddr pathInfo
+    -- The path is freed by the answer to a probe, which is sent meanwhile.
+    waitFree pathInfo bytes = do
+        r <- waitAntiAmplificationFree conn pathInfo bytes $ takePathProbeSTM conn
+        case r of
+            Right free -> return free
+            Left probe -> sendOutput conn probe >> waitFree pathInfo bytes
     SizedBuffer buf0 bufsiz0 = encryptRes conn
     -- Coalesced into one datagram, the last padded if it is to be.
     buildPackets buf bufsiz siz spkt rest build0 = do
@@ -183,6 +176,34 @@ sendBuilt conn mdst maxSiz mx (spkt0 : spkts0) = do
                         next
                         rest'
                         (build0 . (sentPacket :))
+
+-- | Sending a probe to the path given, which may not be the one in use.  It
+--   waits neither for the congestion window, which is of the path in use and
+--   may be shut for good, nor for the anti-amplification limit: it is sent
+--   short of the full size if that is all the path may be sent, or dropped.
+sendPathProbe :: Connection -> PathInfo -> Maybe CID -> [Frame] -> IO ()
+sendPathProbe conn pathInfo mcid frames = do
+    maxSiz <- getMaxPacketSize conn
+    room <- antiAmplificationRoom conn pathInfo
+    let short = room < maxSiz
+    -- Without an ACK, which could take it past the limit.
+    spkts <- mkPlainPacket conn RTT1Level frames emptyPeerPacketNumbers
+    -- 'encryptRes' may hold a packet waiting to be sent.
+    allocaBytes maxSiz $ \buf -> forM_ (map withCID spkts) $ \spkt -> do
+        (bytes, padlen) <-
+            encodePlainPacket conn (SizedBuffer buf maxSiz) (spPlainPacket spkt) $
+                if short then Nothing else Just maxSiz
+        when (bytes > 0 && bytes <= room) $ do
+            when short $ atomically $ writeTVar (pathProbedShort pathInfo) True
+            sendOrLose conn $ do
+                s <- maybe (getSocket conn) return $ pathSocket pathInfo
+                void $ NS.sendBufTo s buf bytes $ peerSockAddr pathInfo
+            accountSent conn pathInfo bytes [fixSentPacket spkt bytes padlen]
+  where
+    withCID spkt = case (mcid, spPlainPacket spkt) of
+        (Just cid, PlainPacket Short{} plain) ->
+            spkt{spPlainPacket = PlainPacket (Short cid) plain}
+        _ -> spkt
 
 -- | What follows the sending of packets, the octets given in all.
 accountSent :: Connection -> PathInfo -> Int -> [SentPacket] -> IO ()
@@ -487,13 +508,7 @@ sendOutput conn (OutHandshake lcs0) = do
     when (any (\(l, _) -> l == HandshakeLevel) lcs) $
         discardClientInitialPacketNumberSpace conn
 sendOutput conn (OutPathProbe pathInfo mcid frames) =
-    construct conn RTT1Level frames False
-        >>= sendPacketTo conn (Just pathInfo) . map withCID
-  where
-    withCID spkt = case (mcid, spPlainPacket spkt) of
-        (Just cid, PlainPacket Short{} plain) ->
-            spkt{spPlainPacket = PlainPacket (Short cid) plain}
-        _ -> spkt
+    sendPathProbe conn pathInfo mcid frames
 sendOutput conn (OutRetrans (PlainPacket hdr0 plain0) resets) = do
     frames <- adjustForRetransmit conn resets $ plainFrames plain0
     let lvl = levelFromHeader hdr0
@@ -628,9 +643,17 @@ sendStreams conn = do
             mgso <- readIORef $ connGSO conn
             established <- isConnectionEstablished conn
             room <- atomically $ windowRoomSTM ldcc
-            let k = minimum [gsoMaxSegments, room `div` maxSiz, gsoBufferSize `div` maxSiz]
+            pathInfo <- getPathInfo conn
+            pathRoom <- antiAmplificationRoom conn pathInfo
+            let k =
+                    minimum
+                        [ gsoMaxSegments
+                        , room `div` maxSiz
+                        , pathRoom `div` maxSiz
+                        , gsoBufferSize `div` maxSiz
+                        ]
             case mgso of
-                Just gso | established && k >= 2 -> sendStreamsGSO conn gso maxSiz k
+                Just gso | established && k >= 2 -> sendStreamsGSO conn gso pathInfo maxSiz k
                 _ -> sendOne Nothing
         Just mx -> sendOne mx
   where
@@ -650,19 +673,18 @@ sendStreams conn = do
                 let lvl
                         | ready = RTT1Level
                         | otherwise = RTT0Level
-                streamPackets conn lvl sf >>= sendBuilt conn Nothing maxSiz mx
+                streamPackets conn lvl sf >>= sendBuilt conn maxSiz mx
                 mapM_ syncFinTx $ sfFinished sf
 
 -- | Sending up to the given number of full packets of stream data at
---   once with GSO.  Ack-eliciting packets are padded to the full size
---   (see 'sendBuilt'), so all but the last are the same size, which GSO
---   asks.
-sendStreamsGSO :: Connection -> GSO -> Int -> Int -> IO ()
-sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) maxSiz k = do
+--   once with GSO, to the path that number was found for.  Ack-eliciting
+--   packets are padded to the full size (see 'sendBuilt'), so all but the
+--   last are the same size, which GSO asks.
+sendStreamsGSO :: Connection -> GSO -> PathInfo -> Int -> Int -> IO ()
+sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) pathInfo maxSiz k = do
     (spkts, finished, bytes, rest) <- fill 0 id [] 0
     unless (null spkts) $ do
-        pathInfo <- getPathInfo conn
-        r <- E.try $ gso buf0 bytes maxSiz
+        r <- E.try $ gso pathInfo buf0 bytes maxSiz
         case r of
             Right () -> return ()
             Left (e :: E.IOException)
@@ -678,7 +700,7 @@ sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) maxSiz k = do
                 | otherwise -> connDebugLog conn $ "send: " <> bhow e
         accountSent conn pathInfo bytes spkts
     -- What did not make one packet, after what was taken before it.
-    sendBuilt conn Nothing maxSiz Nothing rest
+    sendBuilt conn maxSiz Nothing rest
     mapM_ syncFinTx finished
   where
     -- The packets in the buffer, the streams whose FIN they carry, the
