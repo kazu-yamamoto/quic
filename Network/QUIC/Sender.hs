@@ -124,23 +124,28 @@ sendBuilt conn maxSiz mx (spkt0 : spkts0) = do
     when (isJust mx) $ qlogDebug conn $ Debug "probe new"
     (sentPackets, leftsiz) <- buildPackets buf0 bufsiz0 maxSiz spkt0 spkts0 id
     let bytes = bufsiz0 - leftsiz
-    pathInfo <- getPathInfo conn
-    free <-
-        if isServer conn
-            then waitFree pathInfo bytes
-            else return True
+    mPathInfo <- waitPath bytes
     -- If the secret of this level (e.g. HandshakeLevel)
     -- is already dropped, bytes is 0.
-    when (free && bytes > 0) $ do
-        sendOrLose conn $ connSend conn buf0 bytes
-        accountSent conn pathInfo bytes sentPackets
+    case mPathInfo of
+        Just pathInfo | bytes > 0 -> do
+            sendOrLose conn $ sendToPath conn pathInfo buf0 bytes
+            accountSent conn pathInfo bytes sentPackets
+        _ -> return ()
   where
-    -- The path is freed by the answer to a probe, which is sent meanwhile.
-    waitFree pathInfo bytes = do
-        r <- waitAntiAmplificationFree conn pathInfo bytes $ takePathProbeSTM conn
+    -- The path in use, once it may be sent this much.  What frees it is
+    -- the answer to a probe, which is sent meanwhile.
+    waitPath bytes = do
+        pathInfo <- getPathInfo conn
+        r <-
+            if isServer conn
+                then waitAntiAmplificationFree conn pathInfo bytes $ takePathProbeSTM conn
+                else return PathFree
         case r of
-            Right free -> return free
-            Left probe -> sendOutput conn probe >> waitFree pathInfo bytes
+            PathFree -> return $ Just pathInfo
+            PathGone -> waitPath bytes
+            ConnectionOver -> return Nothing
+            Meanwhile probe -> sendOutput conn probe >> waitPath bytes
     SizedBuffer buf0 bufsiz0 = encryptRes conn
     -- Coalesced into one datagram, the last padded if it is to be.
     buildPackets buf bufsiz siz spkt rest build0 = do
@@ -177,6 +182,16 @@ sendBuilt conn maxSiz mx (spkt0 : spkts0) = do
                         rest'
                         (build0 . (sentPacket :))
 
+-- | Sending to the path whose limit was looked at.  'connSend' takes the
+--   one in use at the time, which may have become one not validated.  A
+--   client's socket may be connected, and so cannot be given an address.
+sendToPath :: Connection -> PathInfo -> Buffer -> Int -> IO ()
+sendToPath conn pathInfo buf bytes
+    | isClient conn = connSend conn buf bytes
+    | otherwise = do
+        s <- maybe (getSocket conn) return $ pathSocket pathInfo
+        void $ NS.sendBufTo s buf bytes $ peerSockAddr pathInfo
+
 -- | Sending a probe to the path given, which may not be the one in use.  It
 --   waits neither for the congestion window, which is of the path in use and
 --   may be shut for good, nor for the anti-amplification limit: it is sent
@@ -195,9 +210,7 @@ sendPathProbe conn pathInfo mcid frames = do
                 if short then Nothing else Just maxSiz
         when (bytes > 0 && bytes <= room) $ do
             when short $ atomically $ writeTVar (pathProbedShort pathInfo) True
-            sendOrLose conn $ do
-                s <- maybe (getSocket conn) return $ pathSocket pathInfo
-                void $ NS.sendBufTo s buf bytes $ peerSockAddr pathInfo
+            sendOrLose conn $ sendToPath conn pathInfo buf bytes
             accountSent conn pathInfo bytes [fixSentPacket spkt bytes padlen]
   where
     withCID spkt = case (mcid, spPlainPacket spkt) of
@@ -288,7 +301,7 @@ sendPingPacket conn lvl = do
                 (bytes, padlen) <- encodePlainPacket conn sizbuf ping (Just maxSiz)
                 when (bytes > 0) $ do
                     now <- getTimeMicrosecond
-                    sendOrLose conn $ connSend conn buf bytes
+                    sendOrLose conn $ sendToPath conn pathInfo buf bytes
                     addTxBytes conn bytes
                     addPathTxBytes pathInfo bytes
                     let sentPacket0 = fixSentPacket spkt bytes padlen
@@ -695,7 +708,7 @@ sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) pathInfo maxSiz k = do
                     disableGSO conn
                     forM_ [0, maxSiz .. bytes - 1] $ \off ->
                         sendOrLose conn $
-                            connSend conn (buf0 `plusPtr` off) (min maxSiz (bytes - off))
+                            sendToPath conn pathInfo (buf0 `plusPtr` off) (min maxSiz (bytes - off))
                 -- Lost like any datagram, as in 'sendOrLose'.
                 | otherwise -> connDebugLog conn $ "send: " <> bhow e
         accountSent conn pathInfo bytes spkts

@@ -34,6 +34,7 @@ module Network.QUIC.Connection.State (
     addPathTxBytes,
     addPathRxBytes,
     setAddressValidated,
+    PathWait (..),
     waitAntiAmplificationFree,
     checkAntiAmplificationFree,
     antiAmplificationRoom,
@@ -221,28 +222,35 @@ setAddressValidated PathInfo{..} = atomically $ writeTVar addressValidated True
 
 -- Three times rule for anti amplification
 
--- | 'False' if the connection ends before the path is free.  'Left' if
---   the 'STM' action, tried while waiting, succeeds first.
+-- | What waiting for a path to be free ended with.
+data PathWait a
+    = PathFree
+    | -- | Gone back from: the path in use is another.
+      PathGone
+    | ConnectionOver
+    | -- | The action given, tried while waiting, succeeded.
+      Meanwhile a
+
 waitAntiAmplificationFree
-    :: Connection -> PathInfo -> Int -> STM a -> IO (Either a Bool)
+    :: Connection -> PathInfo -> Int -> STM a -> IO (PathWait a)
 waitAntiAmplificationFree conn@Connection{..} pathInfo siz meanwhile = do
     ok <- checkAntiAmplificationFree pathInfo siz
     if ok
-        then return $ Right True
+        then return PathFree
         else do
             beforeAntiAmp connLDCC
             atomically $
-                (Right True <$ (checkAntiAmplificationFreeSTM pathInfo siz >>= check))
-                    `orElse` (Right False <$ connectionEndedSTM conn)
-                    `orElse` (Left <$> meanwhile)
+                (PathFree <$ (checkAntiAmplificationFreeSTM pathInfo siz >>= check))
+                    `orElse` (PathGone <$ (readTVar (pathAbandoned pathInfo) >>= check))
+                    `orElse` (ConnectionOver <$ connectionEndedSTM conn)
+                    `orElse` (Meanwhile <$> meanwhile)
 
 -- setLossDetectionTimer is called eventually.
 
 checkAntiAmplificationFreeSTM :: PathInfo -> Int -> STM Bool
 checkAntiAmplificationFreeSTM PathInfo{..} siz = do
     validated <- readTVar addressValidated
-    abandoned <- readTVar pathAbandoned
-    if validated || abandoned
+    if validated
         then return True
         else do
             tx <- readTVar pathBytesTx

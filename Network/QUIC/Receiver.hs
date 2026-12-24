@@ -336,15 +336,17 @@ processDecrypted conn mcidChanged rpkt mplain = do
             when (lvl == RTT1Level) $
                 followKeyPhase conn (flags `testBit` 2) plainPacketNumber
             checkRetireOfArrivalCID conn hdr plainFrames
-            mapM_ (processFrame conn lvl) plainFrames
-            -- What the frames above made us queue, a NEW_CONNECTION_ID
-            -- flood in particular, must not pile up for good.
-            enforceQueuedControlLimit conn
+            -- Before the frames, so that what they are answered with goes
+            -- back to a peer heard on the old path again.
             case (mcidChanged, rpPeerAddr rpkt) of
                 (Just cidChanged, Just (sock, peersa))
                     | largest && any (not . isProbing) plainFrames ->
                         checkMigration conn rpkt sock peersa cidChanged
                 _ -> return ()
+            mapM_ (processFrame conn lvl) plainFrames
+            -- What the frames above made us queue, a NEW_CONNECTION_ID
+            -- flood in particular, must not pile up for good.
+            enforceQueuedControlLimit conn
             when ackEli $ do
                 case lvl of
                     RTT0Level -> return ()
@@ -473,9 +475,11 @@ checkMigration conn rpkt sock peersa cidChanged = do
         Just _ | peersa == current -> return ()
         -- The previous path: the peer is still there if the new one is
         -- being validated, and has come back to it if not.
-        Just _ -> do
+        Just previous -> do
             abandoned <- abandonMigration conn
-            unless abandoned migrate
+            -- Here rather than in the thread validating the path: the next
+            -- packet would be taken for one more migration until it did.
+            if abandoned then restorePathInfo conn previous else migrate
         Nothing -> migrate
   where
     -- Claimed before the thread rather than inside it, so that a peer
