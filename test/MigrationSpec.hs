@@ -156,6 +156,7 @@ spec = do
         let sendProbe received = do
                 (_, serverConn) <- makeConnections serverConf Version1
                 -- The window is shut: 'setInitialCongestionWindow' is not called.
+                setMaxPacketSize serverConn 1350
                 setCipher serverConn RTT1Level cipher13_AES_128_GCM_SHA256
                 let secret = BA.convert . BS.replicate 32
                 initializeCoder1RTT
@@ -180,6 +181,13 @@ spec = do
         it "goes out short when the path may not be sent the full size" $ do
             (sent, short) <- sendProbe 32
             sent `shouldSatisfy` (\n -> 0 < n && n <= 96)
+            short `shouldBe` True
+        -- RFC 9000 Sec 8.2.1: 1200 octets at least, if the limit permits them.
+        it "is of all the path may be sent when that is 1200 octets or more" $ do
+            sendProbe 400 `shouldReturn` (1200, True)
+            sendProbe 449 `shouldReturn` (1347, True)
+            (sent, short) <- sendProbe 399
+            sent `shouldSatisfy` (\n -> 0 < n && n < 1200)
             short `shouldBe` True
 
     -- RFC 9001 Sec 4.6.2: a stream opened as 0-RTT is found rejected is
