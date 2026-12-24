@@ -1,5 +1,14 @@
 # ChangeLog
 
+## 0.4.2
+
+* Validate a new path without stalling, and hold GSO to its limit
+  [#337](https://github.com/kazu-yamamoto/quic/pull/337)
+* Pad PATH_CHALLENGE to 1200 bytes whenever the limit permits
+  [#338](https://github.com/kazu-yamamoto/quic/pull/338)
+* Update the 1-RTT keys before the limit of the AEAD
+  [#340](https://github.com/kazu-yamamoto/quic/pull/340)
+
 ## 0.4.1
 
 No change to the library: two timing-dependent tests are made robust
