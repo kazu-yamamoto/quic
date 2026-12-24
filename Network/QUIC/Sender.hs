@@ -200,14 +200,16 @@ sendPathProbe :: Connection -> PathInfo -> Maybe CID -> [Frame] -> IO ()
 sendPathProbe conn pathInfo mcid frames = do
     maxSiz <- getMaxPacketSize conn
     room <- antiAmplificationRoom conn pathInfo
-    let short = room < maxSiz
+    let siz = min room maxSiz
+        short = siz < maxSiz
+        -- RFC 9000 Sec 8.2.1: 1200 octets at least, if the limit permits.
+        padTo = if siz >= defaultQUICPacketSize then Just siz else Nothing
     -- Without an ACK, which could take it past the limit.
     spkts <- mkPlainPacket conn RTT1Level frames emptyPeerPacketNumbers
     -- 'encryptRes' may hold a packet waiting to be sent.
     allocaBytes maxSiz $ \buf -> forM_ (map withCID spkts) $ \spkt -> do
         (bytes, padlen) <-
-            encodePlainPacket conn (SizedBuffer buf maxSiz) (spPlainPacket spkt) $
-                if short then Nothing else Just maxSiz
+            encodePlainPacket conn (SizedBuffer buf maxSiz) (spPlainPacket spkt) padTo
         when (bytes > 0 && bytes <= room) $ do
             when short $ atomically $ writeTVar (pathProbedShort pathInfo) True
             sendOrLose conn $ sendToPath conn pathInfo buf bytes
