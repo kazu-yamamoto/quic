@@ -151,9 +151,11 @@ readerClient retired s0 conn = handleLogUnit logAction $ (`E.finally` leave) $ d
         qlogReceived conn pkt t
         -- RFC 9000 Sec 17.2.5.2: at most one Retry, none after an Initial
         -- has been processed, and none with an empty token.
+        -- One leaving no room for the ClientHello cannot be answered.
         late <- processed conn
         ok <- checkCIDs conn dCID ex
-        when (ok && not late && not (BS.null token)) $ do
+        maxSiz <- getMaxPacketSize conn
+        when (ok && not late && not (BS.null token) && cryptoRoom maxSiz token >= 64) $ do
             -- Re-creating peer's CIDDB with peer's CID.
             resetPeerCID conn sCID
             setPeerAuthCIDs conn $ \auth -> auth{retrySrcCID = Just sCID}

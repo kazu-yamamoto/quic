@@ -18,6 +18,7 @@ import Network.QUIC.Closer
 import Network.QUIC.Common
 import Network.QUIC.Config
 import Network.QUIC.Connection
+import Network.QUIC.Connector
 import Network.QUIC.Crypto
 import Network.QUIC.Exception (handleLogUnit)
 import Network.QUIC.Handshake
@@ -115,7 +116,11 @@ runClient conf client0 giveUp isICVN verInfo = do
                             }
                     }
         setIncompatibleVN conn isICVN -- must be before handshaker
-        setToken conn $ resumptionToken $ ccResumption conf
+        -- To include a token is a SHOULD (RFC 9000 Sec 8.1.3).  One with
+        -- which the ClientHello may outgrow the initial window is not.
+        maxSiz <- getMaxPacketSize conn
+        let token = resumptionToken $ ccResumption conf
+        when (cryptoRoom maxSiz token >= 512) $ setToken conn token
         handshaker <- handshakeClient conf' conn myAuthCIDs
         let client = do
                 -- For 0-RTT, the following variables should be initialized
