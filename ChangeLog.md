@@ -8,6 +8,8 @@
   [#338](https://github.com/kazu-yamamoto/quic/pull/338)
 * Update the 1-RTT keys before the limit of the AEAD
   [#340](https://github.com/kazu-yamamoto/quic/pull/340)
+* Bound the stream data queued on a connection
+  [#342](https://github.com/kazu-yamamoto/quic/pull/342)
 
 ## 0.4.1
 
