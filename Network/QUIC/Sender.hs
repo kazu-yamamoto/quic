@@ -716,8 +716,8 @@ sendStreams conn = do
                 let lvl
                         | ready = RTT1Level
                         | otherwise = RTT0Level
-                streamPackets conn lvl sf >>= sendBuilt conn maxSiz mx
-                mapM_ syncFinTx $ sfFinished sf
+                spkts <- streamPackets conn lvl sf
+                sendingFins conn (sfFinished sf) $ sendBuilt conn maxSiz mx spkts
 
 -- | Sending up to the given number of full packets of stream data at
 --   once with GSO, to the path that number was found for.  Ack-eliciting
@@ -726,26 +726,27 @@ sendStreams conn = do
 sendStreamsGSO :: Connection -> GSO -> PathInfo -> Int -> Int -> IO ()
 sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) pathInfo maxSiz k = do
     (spkts, finished, bytes, rest) <- fill 0 id [] 0
-    unless (null spkts) $ do
-        r <- E.try $ gso pathInfo buf0 bytes maxSiz
-        case r of
-            Right () -> return ()
-            Left (e :: E.IOException)
-                -- Not on this path after all: one datagram at a time from
-                -- now on, these first.
-                | gsoRefused e -> do
-                    connDebugLog conn $ "GSO: " <> bhow e
-                    disableGSO conn
-                    forM_ [0, maxSiz .. bytes - 1] $ \off ->
-                        sendOrLose conn $
-                            sendToPath conn pathInfo (buf0 `plusPtr` off) (min maxSiz (bytes - off))
-                -- Lost like any datagram, as in 'sendOrLose'.
-                | otherwise -> connDebugLog conn $ "send: " <> bhow e
-        accountSent conn pathInfo bytes spkts
-    -- What did not make one packet, after what was taken before it.
-    sendBuilt conn maxSiz Nothing rest
-    mapM_ syncFinTx finished
+    sendingFins conn finished $ sendFilled spkts bytes rest
   where
+    sendFilled spkts bytes rest = do
+        unless (null spkts) $ do
+            r <- E.try $ gso pathInfo buf0 bytes maxSiz
+            case r of
+                Right () -> return ()
+                Left (e :: E.IOException)
+                    -- Not on this path after all: one datagram at a time from
+                    -- now on, these first.
+                    | gsoRefused e -> do
+                        connDebugLog conn $ "GSO: " <> bhow e
+                        disableGSO conn
+                        forM_ [0, maxSiz .. bytes - 1] $ \off ->
+                            sendOrLose conn $
+                                sendToPath conn pathInfo (buf0 `plusPtr` off) (min maxSiz (bytes - off))
+                    -- Lost like any datagram, as in 'sendOrLose'.
+                    | otherwise -> connDebugLog conn $ "send: " <> bhow e
+            accountSent conn pathInfo bytes spkts
+        -- What did not make one packet, after what was taken before it.
+        sendBuilt conn maxSiz Nothing rest
     -- The packets in the buffer, the streams whose FIN they carry, the
     -- octets they take, and packets to send on their own after them.
     fill i build fins off
@@ -774,6 +775,14 @@ sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) pathInfo maxSiz k = do
         stop = return (build [], fins, off, [])
 
 ----------------------------------------------------------------
+
+-- | Sending what carries the FINs of the streams, then marking them as sent.
+sendingFins :: Connection -> [Stream] -> IO () -> IO ()
+sendingFins _ [] send = send
+sendingFins conn finished send =
+    (going True >> send >> mapM_ syncFinTx finished) `E.finally` going False
+  where
+    going = atomically . writeTVar (connFinSending conn)
 
 -- | The packets of the STREAM frames taken, each knowing the streams it
 --   carries data of, so that none is sent again once they are reset.

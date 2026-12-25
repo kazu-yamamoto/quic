@@ -27,6 +27,7 @@ import Network.Control
 
 import {-# SOURCE #-} Network.QUIC.Connection.Types (
     Connection,
+    waitFinSettledSTM,
     waitFinishedSTM,
  )
 import Network.QUIC.Imports
@@ -111,9 +112,13 @@ syncFinTx s = void $ atomically $ tryPutTMVar (streamSyncFinTx s) ()
 waitFinTx :: Stream -> IO ()
 waitFinTx = atomically . waitFinTxSTM
 
+-- | A peer that has got the FIN may close the connection before the sender
+--   has marked it as sent: that is waited for, not to take it for unsent.
 waitFinTxSTM :: Stream -> STM ()
-waitFinTxSTM s =
-    takeTMVar (streamSyncFinTx s) `orElse` waitFinishedSTM (streamConnection s)
+waitFinTxSTM s = takeTMVar (streamSyncFinTx s) `orElse` ended
+  where
+    conn = streamConnection s
+    ended = waitFinSettledSTM conn >> waitFinishedSTM conn
 
 ----------------------------------------------------------------
 
