@@ -30,6 +30,40 @@ spec = do
                     ]
             bs <- encodeFrames frames
             decodeFramesBS bs `shouldReturn` Just frames
+    -- Frames are merged into a packet by it.
+    describe "frameBound" $
+        it "is never less than what a frame takes" $ do
+            let big = 2 ^ (62 :: Int) - 1
+                err = ApplicationProtocolError big
+                cid = toCID $ BS.replicate 20 1
+                srt = StatelessResetToken "0123456789abcdef"
+                frames =
+                    [ Padding 3
+                    , Ping
+                    , Ack (AckInfo big 2 [(1, 0), (big, big)]) noDelay
+                    , ResetStream big err big
+                    , StopSending big err
+                    , CryptoF big "crypto"
+                    , NewToken "token"
+                    , StreamF big big ["a", "bc"] True
+                    , MaxData big
+                    , MaxStreamData big big
+                    , MaxStreams Bidirectional big
+                    , DataBlocked big
+                    , StreamDataBlocked big big
+                    , StreamsBlocked Unidirectional big
+                    , NewConnectionID (newCIDInfo big cid srt) big
+                    , RetireConnectionID big
+                    , PathChallenge $ PathData "01234567"
+                    , PathResponse $ PathData "01234567"
+                    , ConnectionClose ProtocolViolation 0x1f "why"
+                    , ConnectionCloseApp err "bye"
+                    , HandshakeDone
+                    , Datagram True "datagram"
+                    ]
+            -- With a PING behind it, a DATAGRAM is given its length.
+            takes <- mapM (\f -> subtract 1 . BS.length <$> encodeFrames [f, Ping]) frames
+            [f | (f, n) <- zip frames takes, n > frameBound f] `shouldBe` []
     describe "ACK_ECN" $ do
         it "is decoded as ACK with its ECN counts skipped" $ do
             let ack = Ack (AckInfo 5 2 [(1, 0)]) noDelay
