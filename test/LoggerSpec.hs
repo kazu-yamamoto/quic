@@ -116,7 +116,7 @@ spec = do
 withUnwritableStdout :: IO a -> IO (Maybe a)
 withUnwritableStdout action = do
     tmp <- getTemporaryDirectory
-    let file = tmp </> "quic-logger-spec-readable"
+    let file = tmp </> "quic-logger-spec-readable-" ++ show testServerPort
     writeFile file ""
     saved <- hDuplicate stdout
     let redirected = withFile file ReadMode $ \h -> do

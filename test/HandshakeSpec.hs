@@ -153,15 +153,17 @@ spec = do
         it "divides the ClientHello again for the token of a Retry" $
             E.bracket (forkIO $ S.run sc0 $ \_ -> threadDelay 2000000) killThread $ \_ -> do
                 waitS
-                withRetrying 15004 15003 (BS.replicate 180 0x41) $
-                    C.run bigHello{ccPortName = "15004", ccPacketSize = Just 1200} waitEstablished
+                withRetrying testOtherPort testServerPort (BS.replicate 180 0x41) $
+                    C.run
+                        bigHello{ccPortName = show testOtherPort, ccPacketSize = Just 1200}
+                        waitEstablished
                         `shouldThrow` transportParameterError
         -- The CONNECTION_CLOSE was not, and the server discards such a one.
         it "expands every datagram of a client with an Initial packet [Transport 14.1]" $ do
             sizes <- newIORef []
             over <- newTVarIO False
             E.bracket (NS.socket NS.AF_INET NS.Datagram NS.defaultProtocol) NS.close $ \s -> do
-                NS.bind s $ NS.SockAddrInet 15004 $ NS.tupleToHostAddress (127, 0, 0, 1)
+                NS.bind s $ NS.SockAddrInet testOtherPort $ NS.tupleToHostAddress (127, 0, 0, 1)
                 let collect = do
                         r <- NSB.recvFromWith s 2048 (check =<< readTVar over)
                         case r of
@@ -171,7 +173,7 @@ spec = do
                     -- The ClientHello, not answered, then the end.
                     void
                         ( Timeout.timeout 100000 $
-                            C.run testClientConfig{ccPortName = "15004"} waitEstablished
+                            C.run testClientConfig{ccPortName = show testOtherPort} waitEstablished
                         )
                         `E.finally` (threadDelay 50000 >> atomically (writeTVar over True))
             ns <- readIORef sizes
@@ -194,8 +196,8 @@ spec = do
                         return $ not d
                 withAsync (S.run sc0 server) $ \_ -> do
                     waitS
-                    withRelay 15004 15003 fromServer $
-                        C.run testClientConfig{ccPortName = "15004"} $ \conn -> do
+                    withRelay testOtherPort testServerPort fromServer $
+                        C.run testClientConfig{ccPortName = show testOtherPort} $ \conn -> do
                             waitEstablished conn
                             strm <- stream conn
                             threadDelay 200000
@@ -751,7 +753,8 @@ recvAllOf s = BS.concat <$> go
 sendOversized :: Int -> IO ()
 sendOversized n = do
     let hints = NS.defaultHints{NS.addrSocketType = NS.Datagram}
-    addr : _ <- NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just "15003")
+    addr : _ <-
+        NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just $ show testServerPort)
     E.bracket (NS.openSocket addr) NS.close $ \s ->
         replicateM_ n $ NSB.sendTo s (BS.replicate 4000 0) (NS.addrAddress addr)
 
@@ -762,7 +765,8 @@ sendOversized n = do
 sendRaw :: [BS.ByteString] -> IO BS.ByteString
 sendRaw bss = do
     let hints = NS.defaultHints{NS.addrSocketType = NS.Datagram}
-    addr : _ <- NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just "15003")
+    addr : _ <-
+        NS.getAddrInfo (Just hints) (Just "127.0.0.1") (Just $ show testServerPort)
     E.bracket (NS.openSocket addr) NS.close $ \s -> do
         let try' :: Int -> IO BS.ByteString
             try' 0 = fail "no answer"
