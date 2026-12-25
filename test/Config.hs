@@ -187,6 +187,9 @@ data Scenario
       --   from another socket until 3000 octets have gone, then none, and
       --   answer nothing: the octets each way there.
       SpoofAside (MVar ()) (IORef Int) (IORef Int)
+    | -- | Once the MVar is filled, send the client's next short-header
+      --   datagram from another socket, and keep what comes back there.
+      ProbeAside (MVar ()) (IORef [ByteString])
 
 withPipe :: Scenario -> IO () -> IO ()
 withPipe = withPipeWith False
@@ -333,6 +336,9 @@ withPipeWith stray scenario body = do
                                 ForwardAside trigger
                                     | BS.head bs1 .&. 0x80 == 0 ->
                                         isJust <$> tryTakeMVar trigger
+                                ProbeAside trigger _
+                                    | BS.head bs1 .&. 0x80 == 0 ->
+                                        isJust <$> tryTakeMVar trigger
                                 ForwardAside6 trigger
                                     | BS.head bs1 .&. 0x80 == 0 ->
                                         isJust <$> tryTakeMVar trigger
@@ -395,6 +401,8 @@ withPipeWith stray scenario body = do
             MoveAtOnce _ -> relayAside
             SpoofAside _ _ back -> relayLoop stop sockA $ \(bs, _) ->
                 modifyIORef' back (+ BS.length bs)
+            ProbeAside _ back -> relayLoop stop sockA $ \(bs, _) ->
+                atomicModifyIORef' back $ \bss -> (bss ++ [bs], ())
             _ -> return ()
         return (stop, tid0, tid1, tid2)
     -- Telling these threads to stop rather than killing them: a thread

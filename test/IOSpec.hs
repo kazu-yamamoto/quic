@@ -562,6 +562,8 @@ spec = do
             testMoveAtOnce cc sc waitS
         it "sends no more than three times what came to a spoofed address" $
             testSpoofedPath cc sc waitS
+        it "answers a probe on the path it came in on" $
+            testProbeAside cc sc waitS
         it "goes back when the new one is not validated" $
             testSpuriousMigration cc sc waitS 1500000
         -- RFC 9000 Sec 9.3.3.  The new path answers nothing, so a
@@ -2646,6 +2648,36 @@ testReturnPath cc sc waitS = do
                 untilPath (/= original) 30
                 putMVar back ()
                 untilPath (== original) 30
+
+-- | A client probing a path without moving there is answered on it, in
+--   full size and with a CID of its own (RFC 9000 Sec 8.2.2 and 9.5), and
+--   the rest stays on the path in use.
+testProbeAside :: C.ClientConfig -> ServerConfig -> IO () -> IO ()
+testProbeAside cc sc waitS = do
+    paths <- newEmptyMVar
+    trigger <- newEmptyMVar
+    back <- newIORef []
+    withPipe (ProbeAside trigger back) $
+        withAsync (pathEchoServer sc paths) $ \_ -> do
+            waitS
+            C.run cc $ \conn -> do
+                strm <- stream conn
+                echo strm "ping1" `shouldReturn` Just "ping1"
+                original <- takeMVar paths
+                -- Until the client has nothing else to send.
+                threadDelay 300000
+                inUse <- getMyCID conn
+                pathInfo <- getPathInfo conn
+                putMVar trigger ()
+                pdat <- newPathData
+                putOutput conn $ OutPathProbe pathInfo Nothing [PathChallenge pdat]
+                threadDelay 300000
+                bss <- readIORef back
+                map BS.length bss `shouldSatisfy` (\ns -> length ns == 1 && all (>= 1200) ns)
+                forM_ bss $ \bs ->
+                    toCID (BS.take 8 $ BS.drop 1 bs) `shouldNotBe` inUse
+                echo strm "ping2" `shouldReturn` Just "ping2"
+                takeMVar paths `shouldReturn` original
 
 -- | RFC 9000 Sec 9.3.2: a packet of the client's, forwarded from another
 --   address, moves the server there, and the validation of that address

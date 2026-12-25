@@ -338,13 +338,16 @@ processDecrypted conn mcidChanged rpkt mplain = do
             checkRetireOfArrivalCID conn hdr plainFrames
             -- Before the frames, so that what they are answered with goes
             -- back to a peer heard on the old path again.
-            case (mcidChanged, rpPeerAddr rpkt) of
-                (Just cidChanged, Just (sock, peersa))
-                    | largest && any (not . isProbing) plainFrames ->
-                        checkMigration conn rpkt sock peersa cidChanged
-                _ -> return ()
+            frames <- case (mcidChanged, rpPeerAddr rpkt) of
+                (Just cidChanged, Just (sock, peersa)) -> do
+                    let moved = largest && any (not . isProbing) plainFrames
+                    -- First, for the path to have its CID by the migration.
+                    rest <- answerElsewhere conn rpkt sock peersa moved plainFrames
+                    when moved $ checkMigration conn rpkt sock peersa cidChanged
+                    return rest
+                _ -> return plainFrames
             reached0 <- cryptoReached conn lvl
-            mapM_ (processFrame conn lvl) plainFrames
+            mapM_ (processFrame conn lvl) frames
             -- After the ACK that may make it possible.
             when (lvl == RTT1Level) $ updateWornKey conn
             -- What the frames above made us queue, a NEW_CONNECTION_ID
@@ -521,6 +524,39 @@ checkMigration conn rpkt sock peersa cidChanged = do
         when claimed $
             forkManaged conn "QUIC migration" $
                 onClientMigration conn rpkt sock peersa cidChanged
+
+-- | RFC 9000 Sec 8.2.2: a PATH_CHALLENGE is answered on the path it came
+--   in on, if that is not the one in use.  Without a CID for the path it is
+--   not (Sec 9.5), unless the peer has moved there.  The frames left.
+answerElsewhere
+    :: Connection
+    -> ReceivedPacket
+    -> Socket
+    -> SockAddr
+    -> Bool
+    -> [Frame]
+    -> IO [Frame]
+answerElsewhere conn rpkt sock peersa moved frames
+    | null challenges = return frames
+    | otherwise = do
+        current <- peerSockAddr <$> getPathInfo conn
+        if peersa == current
+            then return frames
+            else do
+                dats <- filterM (\_ -> withinPathResponseLimit conn) challenges
+                unless (null dats) $ do
+                    mcid <- peerCIDForProbed conn peersa
+                    when (isJust mcid || moved) $ do
+                        -- What it has earned by this datagram.
+                        pathInfo <- newPathInfoOn sock (rpReceivedBytes rpkt) peersa
+                        putOutput conn $
+                            OutPathProbe pathInfo mcid $
+                                map PathResponse dats
+                return $ filter (not . isChallenge) frames
+  where
+    challenges = [dat | PathChallenge dat <- frames]
+    isChallenge PathChallenge{} = True
+    isChallenge _ = False
 
 -- | Frames that do not move the peer (RFC 9000 Sec 9.1).
 isProbing :: Frame -> Bool

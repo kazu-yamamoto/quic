@@ -20,6 +20,7 @@ module Network.QUIC.Connection.Migration (
     isPeerCIDConsistent,
     waitPeerCIDWithin,
     choosePeerCIDForPrivacy,
+    peerCIDForProbed,
     setPeerStatelessResetToken,
     isStatelessRestTokenValid,
     claimMigration,
@@ -37,6 +38,7 @@ module Network.QUIC.Connection.Migration (
 import Control.Concurrent.STM
 import Data.Map.Strict qualified as Map
 import Network.QUIC.Types.Int64Map qualified as IntMap
+import Network.Socket (SockAddr)
 
 import Network.QUIC.Connection.Misc
 import Network.QUIC.Connection.Queue
@@ -180,9 +182,68 @@ waitPeerCIDSTM conn@Connection{..} = do
 pickPeerCID :: Connection -> STM (Maybe CIDInfo)
 pickPeerCID Connection{..} = do
     db <- readTVar peerCIDDB
+    kept <- readTVar probedPath
     -- The next one there is: n + 1 may have been retired, or not arrived yet.
     let n = cidInfoSeq $ usedCIDInfo db
-    return $ snd <$> IntMap.lookupGT n (cidInfos db)
+    return $ snd <$> IntMap.lookupGT n (withoutKept kept $ cidInfos db)
+
+-- | Without the CID kept for the path being probed.
+withoutKept
+    :: Maybe (SockAddr, CIDInfo) -> IntMap.Int64Map CIDInfo -> IntMap.Int64Map CIDInfo
+withoutKept Nothing = id
+withoutKept (Just (_, cidInfo)) = IntMap.delete $ cidInfoSeq cidInfo
+
+-- | The CID to answer a peer with that probes a path from the address given,
+--   not having moved there: RFC 9000 Sec 9.5 forbids the one in use.  It is
+--   kept for the path, one path at a time, and the one of another path is
+--   retired.  'Nothing' if there is none to spare.
+peerCIDForProbed :: Connection -> SockAddr -> IO (Maybe CID)
+peerCIDForProbed conn@Connection{..} peersa = do
+    (mcid, mretired) <- atomically $ do
+        db <- readTVar peerCIDDB
+        mkept <- readTVar probedPath
+        let used = usedCIDInfo db
+        case mkept of
+            _ | snd (unpackCID $ cidInfoCID used) == 0 -> return (Just used, Nothing)
+            Just (sa, cidInfo)
+                | sa == peersa && isSpare cidInfo db -> return (Just cidInfo, Nothing)
+            _ -> do
+                mcid <- pickPeerCID conn
+                writeTVar probedPath $ (\cidInfo -> (peersa, cidInfo)) <$> mcid
+                return (mcid, snd <$> mkept)
+    case mretired of
+        Just cidInfo -> do
+            used <- usedCIDInfo <$> readTVarIO peerCIDDB
+            when (used /= cidInfo) $ retirePeerCIDOnce conn $ cidInfoSeq cidInfo
+        Nothing -> return ()
+    return $ cidInfoCID <$> mcid
+
+-- | Whether the CID has not been retired, nor come into use.
+isSpare :: CIDInfo -> CIDDB -> Bool
+isSpare cidInfo CIDDB{..} =
+    cidInfo /= usedCIDInfo && IntMap.member (cidInfoSeq cidInfo) cidInfos
+
+-- | Using the CID kept for the path, now that the peer has moved to it.
+--   The one used so far, if there was one kept.
+usePeerCIDForProbed :: Connection -> SockAddr -> IO (Maybe CIDInfo)
+usePeerCIDForProbed conn@Connection{..} peersa = do
+    mr <- atomically $ do
+        db <- readTVar peerCIDDB
+        mkept <- readTVar probedPath
+        case mkept of
+            Just (sa, cidInfo) | sa == peersa -> do
+                writeTVar probedPath Nothing
+                if isSpare cidInfo db
+                    then do
+                        setPeerCID conn cidInfo True
+                        return $ Just (usedCIDInfo db, cidInfo)
+                    else return Nothing
+            _ -> return Nothing
+    case mr of
+        Nothing -> return Nothing
+        Just (old, new') -> do
+            qlogCIDUpdate conn $ Remote $ cidInfoCID new'
+            return $ Just old
 
 setPeerCID :: Connection -> CIDInfo -> Bool -> STM ()
 setPeerCID Connection{..} cidInfo pri =
@@ -224,11 +285,12 @@ addPeerCIDAndRetire conn@Connection{..} cidInfo rpt = do
     let lim = activeConnectionIdLimit $ getMyParameters conn
     atomically $ do
         db0 <- readTVar peerCIDDB
+        kept <- readTVar probedPath
         let db1
                 | Map.member (cidInfoCID cidInfo) (revInfos db0) = db0 -- retransmitted
                 | otherwise = add cidInfo db0
             (db2, ns)
-                | rpt >= retirePriorTo db0 = arrange rpt db1
+                | rpt >= retirePriorTo db0 = arrange rpt kept db1
                 | otherwise = (db1, [])
         if fromIntegral (Map.size (revInfos db2)) > lim
             then return Nothing
@@ -236,8 +298,8 @@ addPeerCIDAndRetire conn@Connection{..} cidInfo rpt = do
                 writeTVar peerCIDDB db2
                 return $ Just ns
 
-arrange :: Int64 -> CIDDB -> (CIDDB, [Int64])
-arrange rpt db@CIDDB{..} = (db', dropSeqnums)
+arrange :: Int64 -> Maybe (SockAddr, CIDInfo) -> CIDDB -> (CIDDB, [Int64])
+arrange rpt kept db@CIDDB{..} = (db', dropSeqnums)
   where
     (toDrops, cidInfos') = IntMap.partitionWithKey (\k _ -> k < rpt) cidInfos
     dropSeqnums = IntMap.foldrWithKey (\k _ ks -> k : ks) [] toDrops
@@ -245,7 +307,10 @@ arrange rpt db@CIDDB{..} = (db', dropSeqnums)
     -- The caller adds a CID at or above rpt first, so one is left.
     usedCIDInfo'
         | cidInfoSeq usedCIDInfo >= rpt = usedCIDInfo
-        | otherwise = maybe usedCIDInfo snd $ IntMap.lookupMin cidInfos'
+        | otherwise =
+            maybe usedCIDInfo snd $
+                IntMap.lookupMin (withoutKept kept cidInfos')
+                    <|> IntMap.lookupMin cidInfos'
     revInfos' = foldr Map.delete revInfos dropCIDs
     db' =
         db
@@ -425,10 +490,12 @@ validatePath' conn pathInfo (Just cidInfo) = do
 --   is retired.
 validateMigration :: Connection -> PathInfo -> Bool -> IO Bool
 validateMigration conn pathInfo cidChanged = do
-    mold <-
-        if cidChanged
-            then waitPeerCIDWithin conn (Microseconds 100000)
-            else return Nothing -- PathChallenge only, no RetireConnectionID
+    mkept <- usePeerCIDForProbed conn $ peerSockAddr pathInfo
+    mold <- case mkept of
+        Just _ -> return mkept
+        Nothing
+            | cidChanged -> waitPeerCIDWithin conn (Microseconds 100000)
+            | otherwise -> return Nothing -- PathChallenge only, no RetireConnectionID
     oldPathInfo <- getPathInfo conn
     -- assumed that this PathInfo is not stored in PeerInfo
     addPathInfo conn pathInfo
