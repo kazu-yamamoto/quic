@@ -18,6 +18,8 @@
   [#345](https://github.com/kazu-yamamoto/quic/pull/345)
 * Expand and convert CONNECTION_CLOSE in the handshake
   [#346](https://github.com/kazu-yamamoto/quic/pull/346)
+* Open a stream by STOP_SENDING and MAX_STREAM_DATA too
+  [#347](https://github.com/kazu-yamamoto/quic/pull/347)
 
 ## 0.4.1
 
