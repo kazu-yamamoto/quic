@@ -407,11 +407,14 @@ clientChosenCID :: CID
 clientChosenCID = toCID $ dec16 "8394c8f03e515708"
 
 makeConnections :: ServerConfig -> Version -> IO (Connection, Connection)
-makeConnections conf v = do
+makeConnections conf v = makeConnectionsOf conf v clientChosenCID $ toCID ""
+
+-- | With the CIDs given: the server's, as the client chose it, and the client's.
+makeConnectionsOf
+    :: ServerConfig -> Version -> CID -> CID -> IO (Connection, Connection)
+makeConnectionsOf conf v serverCID clientCID = do
     let noLog _ = return ()
-    let serverCID = clientChosenCID
-        clientCID = toCID ""
-        serverAuthCIDs =
+    let serverAuthCIDs =
             defaultAuthCIDs
                 { initSrcCID = Just serverCID
                 , origDstCID = Just serverCID

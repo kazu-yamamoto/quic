@@ -92,13 +92,12 @@ spec = do
             -- The first one taken and lost: the second keeps its offset.
             _ <- takeSendStreamQ clientConn
             offset <$> takeSendStreamQ clientConn `shouldReturn` (6, 16)
-    -- A client with a zero-length CID is known by its address until its
-    -- connection is set up.  The queue of one that ended used to stay, and
-    -- the next connection from the same address went to it unheard.
-    describe "the queue of a connection by its source" $ do
+    -- A client is known by the CID it chose for the server until it hears of
+    -- the server's.  The queue of one that ended used to stay.
+    describe "the queue of a connection by the client's choice" $ do
         it "is forgotten when the connection ends" $ do
             dict <- newRecvQDict
-            let key = toCID "127.0.0.1:4433"
+            let key = toCID "12345678"
             (q1, found1) <- lookupInsertRecvQDict dict key
             found1 `shouldBe` False
             (q1', found1') <- lookupInsertRecvQDict dict key

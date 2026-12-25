@@ -81,7 +81,7 @@ import Network.QUIC.Types
 data Dispatch = Dispatch
     { tokenMgr :: CT.TokenManager
     , dstTable :: IORef ConnectionDict
-    , srcTable :: RecvQDict
+    , initialTable :: RecvQDict
     , genStatelessReset :: CID -> StatelessResetToken
     , statelessResetRate :: Rate
     , refusalRate :: Rate
@@ -314,7 +314,9 @@ waitNoDispatcher Dispatch{..} = T.waitUntilAllGone dispatcherThreads
 
 ----------------------------------------------------------------
 
--- Source CID -> RecvQ
+-- The Destination CID a client chose, or a Retry gave it -> RecvQ
+-- It is unpredictable and of 8 octets or more (RFC 9000 Sec 7.2), while two
+-- clients may have the same Source CID.
 -- Initials and RTT0 are queued before Conneciton is created.
 --
 -- One entry per connection, taken out when it ends ('deleteRecvQDict'), so
@@ -343,8 +345,8 @@ lookupRecvQDict :: RecvQDict -> CID -> IO (Maybe RecvQ)
 lookupRecvQDict (RecvQDict _ ref) key = M.lookup key <$> readIORef ref
 
 -- | Forgetting the queue of a connection that has ended, unless the key has
---   another one by now.  Kept, the next connection from the same key, a
---   client with a zero-length CID on the same address, went to it unheard.
+--   another one by now.  Kept, the next connection from the same key went
+--   to it unheard.
 deleteRecvQDict :: RecvQDict -> CID -> RecvQ -> IO ()
 deleteRecvQDict (RecvQDict _ ref) key q = atomicModifyIORef'' ref $ \m ->
     case M.lookup key m of
@@ -364,7 +366,7 @@ data Accept = Accept
     , accRegister :: CID -> Connection -> IO ()
     , accUnregister :: CID -> IO ()
     , accForget :: IO ()
-    -- ^ Taking the receive queue out of the source table, once ended
+    -- ^ Taking the receive queue out of the initial table, once ended
     , accAddressValidated :: Bool
     , accTime :: TimeMicrosecond
     , accHandshakeOver :: IO ()
@@ -502,6 +504,10 @@ dispatch
     (cpkt@(CryptPacket (Initial peerVer dCID sCID token) _), lvl, siz)
         | bytes < defaultQUICPacketSize = do
             logAction $ "too small " <> bhow bytes <> ", " <> bhow peersa
+        -- RFC 9000 Sec 7.2: a client chooses one of 8 octets or more, and
+        -- ours are of 8.
+        | snd (unpackCID dCID) < 8 = do
+            logAction $ "too short DCID " <> bhow dCID <> ", " <> bhow peersa
         | token == "" = do
             mconn <- lookupConnectionDict dstTable dCID
             case mconn of
@@ -556,8 +562,7 @@ dispatch
             | scRequireRetry = sendRetry
             | otherwise = pushToAcceptFirst False
         pushToAcceptQ myAuthCIDs peerAuthCIDs addrValid = do
-            let key = nonZeroLengthCID sCID peersa
-            mq <- lookupRecvQDict srcTable key
+            mq <- lookupRecvQDict initialTable dCID
             case mq of
                 -- A retransmission of an Initial already accepted.
                 Just q -> writeRecvQ q $ mkReceivedPacket cpkt tim siz lvl
@@ -573,7 +578,7 @@ dispatch
                                 Admitted -> do
                                     ok <- reserveConnection d scMaxConnections
                                     if ok
-                                        then accept myAuthCIDs peerAuthCIDs addrValid key
+                                        then accept myAuthCIDs peerAuthCIDs addrValid
                                         else do
                                             atomically $ releaseHandshake d addrValid akey
                                             refuse
@@ -584,8 +589,8 @@ dispatch
         refuse = do
             ok <- withinRefusalLimit refusalRate
             when ok $ encodeInitialRefusal peerVer sCID dCID >>= send'
-        accept myAuthCIDs peerAuthCIDs addrValid key = do
-            (q, exist) <- lookupInsertRecvQDict srcTable key
+        accept myAuthCIDs peerAuthCIDs addrValid = do
+            (q, exist) <- lookupInsertRecvQDict initialTable dCID
             writeRecvQ q $ mkReceivedPacket cpkt tim siz lvl
             -- Another dispatcher got there first.
             when exist $ do
@@ -610,7 +615,7 @@ dispatch
                             , accPacketSize = bytes
                             , accRegister = reg
                             , accUnregister = unreg
-                            , accForget = deleteRecvQDict srcTable key q
+                            , accForget = deleteRecvQDict initialTable dCID q
                             , accAddressValidated = addrValid
                             , accTime = tim
                             , accHandshakeOver = over
@@ -697,16 +702,21 @@ dispatch
     _
     _
     _mysock
-    peersa
+    _
     _
     _
     tim
-    (cpkt@(CryptPacket (RTT0 _ _dCID sCID) _), lvl, siz) = do
-        let key = nonZeroLengthCID sCID peersa
-        mq <- lookupRecvQDict srcTable key
-        case mq of
-            Just q -> writeRecvQ q $ mkReceivedPacket cpkt tim siz lvl
-            Nothing -> return ()
+    (cpkt@(CryptPacket (RTT0 _ dCID _) _), lvl, siz) = do
+        let rpkt = mkReceivedPacket cpkt tim siz lvl
+        -- Once the client has heard the server, it uses the server's CID.
+        mconn <- lookupConnectionDict dstTable dCID
+        case mconn of
+            Just conn -> passPacket conn rpkt
+            Nothing -> do
+                mq <- lookupRecvQDict initialTable dCID
+                case mq of
+                    Just q -> writeRecvQ q rpkt
+                    Nothing -> return ()
 ----------------------------------------------------------------
 dispatch
     Dispatch{..}
