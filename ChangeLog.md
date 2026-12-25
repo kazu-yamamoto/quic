@@ -26,6 +26,8 @@
   [#349](https://github.com/kazu-yamamoto/quic/pull/349)
 * Answer a path probe on the path it came in on
   [#350](https://github.com/kazu-yamamoto/quic/pull/350)
+* Do not take a FIN being sent for unsent when the peer closes
+  [#351](https://github.com/kazu-yamamoto/quic/pull/351)
 
 ## 0.4.1
 
