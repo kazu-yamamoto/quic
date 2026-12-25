@@ -147,6 +147,7 @@ sendBuilt conn maxSiz mx (spkt0 : spkts0) = do
             ConnectionOver -> return Nothing
             Meanwhile probe -> sendOutput conn probe >> waitPath bytes
     SizedBuffer buf0 bufsiz0 = encryptRes conn
+    ackOnly = all (not . spAckEliciting) (spkt0 : spkts0)
     -- Coalesced into one datagram, the last padded if it is to be.
     buildPackets buf bufsiz siz spkt rest build0 = do
         let pkt = spPlainPacket spkt
@@ -159,8 +160,12 @@ sendBuilt conn maxSiz mx (spkt0 : spkts0) = do
             -- loss declared, no release.  Four of them fill a recovering
             -- window and the sender never speaks again.  1-RTT only; the
             -- handshake has its own reasons to pad.
+            --
+            -- Nor what acknowledges only, from a server: RFC 9000 Sec 14.1
+            -- has it expand ack-eliciting Initials.  A client expands all.
             mlen
                 | not (null rest) = Nothing
+                | isServer conn && ackOnly = Nothing
                 | spAckEliciting spkt = Just siz
                 | spEncryptionLevel spkt /= RTT1Level = Just siz
                 | otherwise = Nothing

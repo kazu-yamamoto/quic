@@ -68,8 +68,22 @@ recvTLS conn hsr level =
   where
     failure = return . Left . internalError
 
+    -- RFC 9000 Sec 13.2.1: Initial and Handshake packets are acknowledged
+    -- immediately.  Our answer does so, but none comes before the rest of
+    -- the message, which the peer's window may hold until then.
+    recvMore expected
+        | isServer conn = do
+            n <- hsRecvCnt <$> readIORef hsr
+            mx <- atomically $ (Just <$> takeCryptoSTM conn) `orElse` return Nothing
+            case mx of
+                Just x -> return x
+                Nothing -> do
+                    when (n >= 1) $ sendCryptoData conn $ OutControl expected []
+                    recvCryptoData conn
+        | otherwise = recvCryptoData conn
+
     go expected = do
-        InpHandshake actual bs <- recvCryptoData conn
+        InpHandshake actual bs <- recvMore expected
         if bs == ""
             then
                 return $ Left TLS.Error_EOF
@@ -82,8 +96,8 @@ recvTLS conn hsr level =
                                 ++ " but got "
                                 ++ show actual
                     else do
+                        n <- recvCompleted hsr
                         when (isClient conn) $ do
-                            n <- recvCompleted hsr
                             -- Sending ACKs for three times rule
                             when ((n `mod` 3) == 1) $
                                 sendCryptoData conn $
