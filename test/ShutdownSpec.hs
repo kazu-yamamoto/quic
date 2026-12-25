@@ -197,7 +197,7 @@ serverIsClosing = "server is closing"
 -- port another spec has not finished with is not a bind that fails, it is a
 -- test that reads someone else's datagrams.
 serverPort :: NS.PortNumber
-serverPort = 15004
+serverPort = testOtherPort
 
 serverSockAddr :: NS.SockAddr
 serverSockAddr = NS.SockAddrInet serverPort $ NS.tupleToHostAddress (127, 0, 0, 1)

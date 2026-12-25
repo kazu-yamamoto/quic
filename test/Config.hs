@@ -3,6 +3,11 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Config (
+    testServerPort,
+    testRelayPort,
+    testOtherPort,
+    testSharedPort,
+    testRemotePort,
     makeTestServerConfig,
     makeTestServerConfigR,
     testClientConfig,
@@ -15,6 +20,7 @@ module Config (
     withPipeStray,
     Scenario (..),
     newSessionManager,
+    takeResumptionInfo,
 ) where
 
 import Control.Concurrent
@@ -28,14 +34,46 @@ import Data.IORef
 import Data.List qualified as L
 import Data.List.NonEmpty qualified as NE
 import Data.Maybe (isJust, isNothing)
+import GHC.Clock (getMonotonicTimeNSec)
 import Network.Socket
+import Network.Socket qualified as NS
 import Network.Socket.ByteString
 import Network.TLS hiding (Version)
 import System.Directory
 import System.FilePath ((</>))
+import System.IO.Unsafe (unsafePerformIO)
 
 import Network.QUIC.Client
 import Network.QUIC.Internal
+
+testServerPort, testRelayPort, testOtherPort :: PortNumber
+testServerPort = testPorts
+testRelayPort = testPorts + 1
+testOtherPort = testPorts + 2
+
+-- | For "ClientSocketSpec".
+testSharedPort, testRemotePort :: PortNumber
+testSharedPort = testPorts + 3
+testRemotePort = testPorts + 4
+
+-- | The first of the ports of this process, free when it started: two runs
+--   of the tests on one machine used to share fixed ones.  Below what the
+--   kernel hands out for port 0, see 'withPipeWith'.
+testPorts :: PortNumber
+testPorts = unsafePerformIO $ pick (100 :: Int)
+  where
+    pick 0 = fail "no free ports for the tests"
+    pick n = do
+        t <- getMonotonicTimeNSec
+        let base = 10000 + 10 * fromIntegral (t `div` 1000 `mod` 2000)
+        free <- and <$> mapM isFree [base .. base + 4]
+        if free then return base else pick (n - 1)
+    -- Without ReuseAddr, with which Windows lets a port be bound twice.
+    isFree port = E.handle (\(E.SomeException _) -> return False) $
+        E.bracket (socket AF_INET NS.Datagram defaultProtocol) close $ \s -> do
+            bind s $ SockAddrInet port $ tupleToHostAddress (127, 0, 0, 1)
+            return True
+{-# NOINLINE testPorts #-}
 
 makeTestServerConfig :: IO ServerConfig
 makeTestServerConfig = do
@@ -53,7 +91,7 @@ testServerConfig :: ServerConfig
 testServerConfig =
     defaultServerConfig
         { -- Don't use "0.0.0.0" and "::" for Windows (UDP dispatching bug)
-          scAddresses = [("127.0.0.1", 15003)]
+          scAddresses = [("127.0.0.1", testServerPort)]
         , scParameters =
             (scParameters defaultServerConfig)
                 { maxIdleTimeout = Milliseconds 10000
@@ -77,7 +115,7 @@ testServerConfigR :: ServerConfig
 testServerConfigR =
     defaultServerConfig
         { -- Don't use "0.0.0.0" and "::" for Windows (UDP dispatching bug)
-          scAddresses = [("127.0.0.1", 15003)]
+          scAddresses = [("127.0.0.1", testServerPort)]
         , scParameters =
             (scParameters defaultServerConfig)
                 { maxIdleTimeout = Milliseconds 10000
@@ -88,7 +126,7 @@ testClientConfig :: ClientConfig
 testClientConfig =
     defaultClientConfig
         { ccServerName = "127.0.0.1"
-        , ccPortName = "15003"
+        , ccPortName = show testServerPort
         , ccValidate = False
         , ccDebugLog = True
         , ccParameters =
@@ -101,7 +139,7 @@ testClientConfigR :: ClientConfig
 testClientConfigR =
     defaultClientConfig
         { ccServerName = "127.0.0.1"
-        , ccPortName = "15002"
+        , ccPortName = show testRelayPort
         , ccValidate = False
         , ccDebugLog = True
         , ccParameters =
@@ -173,7 +211,7 @@ data Scenario
     | -- | Once the MVar is filled, drop every datagram from the server.
       SilenceServer (MVar ())
     | -- | As 'ForwardAside', but from an IPv6 socket to the server's
-      --   @[::1]:15003@, a socket of the server other than the client's.
+      --   socket on @::1@, a socket of the server other than the client's.
       ForwardAside6 (MVar ())
     | -- | Once the first MVar is filled, relay the client's short-header
       --   datagrams through another socket, which answers; once the second
@@ -220,9 +258,9 @@ withPipeWith stray scenario body = do
     -- 'run' reports that to whoever forked it, which is nobody, so
     -- onServerReady never fires and the test fails with "server never
     -- became ready".  One run in a few hundred, on ports 50002 and 50003.
-    addrC <- resolve "15002"
+    addrC <- resolve $ show testRelayPort
     let saC = addrAddress addrC
-    addrS <- resolve "15003"
+    addrS <- resolve $ show testServerPort
     let saS = addrAddress addrS
     irefC <- newIORef 0
     irefS <- newIORef 0
@@ -265,7 +303,8 @@ withPipeWith stray scenario body = do
     -- Only for 'ForwardAside6', so that no other test needs IPv6.
     aside6 = case scenario of
         ForwardAside6 _ -> do
-            a6 <- NE.head <$> getAddrInfo (Just hints6) (Just "::1") (Just "15003")
+            a6 <-
+                NE.head <$> getAddrInfo (Just hints6) (Just "::1") (Just $ show testServerPort)
             s6 <- openSocket a6
             any6 <- NE.head <$> getAddrInfo (Just hints6) (Just "::1") (Just "0")
             bind s6 $ addrAddress any6
@@ -287,7 +326,7 @@ withPipeWith stray scenario body = do
             -- datagram that could be its opening one rather than the first
             -- datagram.
             --
-            -- These sockets use one fixed port, so the socket for this test
+            -- These sockets use one port, so the socket for this test
             -- binds it a fraction of a millisecond after the previous test
             -- closed its own.  The client of that test signs off with a
             -- CONNECTION_CLOSE, and when that lands after the handover it is
@@ -507,6 +546,18 @@ sessionManager ref =
                 | s == sid -> return $ Just d
                 | otherwise -> return Nothing
 
+-- | 'getResumptionInfo' once the session ticket has come, which a busy
+--   machine may delay.
+takeResumptionInfo :: Connection -> IO ResumptionInfo
+takeResumptionInfo conn = go (500 :: Int)
+  where
+    go 0 = fail "no session ticket"
+    go n = do
+        res <- getResumptionInfo conn
+        if isResumptionPossible res
+            then return res
+            else threadDelay 10000 >> go (n - 1)
+
 -- | How long 'DelayClientPacket' and 'DelayServerPacket' hold a datagram.
 delayTime :: Int
 delayTime = 100000
@@ -523,7 +574,8 @@ delayTime = 100000
 withTempDir :: String -> (FilePath -> IO a) -> IO a
 withTempDir name body = do
     tmp <- getTemporaryDirectory
-    let dir = tmp </> name
+    -- Not the one of another run on this machine.
+    let dir = tmp </> name ++ "-" ++ show testServerPort
     E.bracket (newDir dir) removeWhenItCan body
   where
     newDir dir = do

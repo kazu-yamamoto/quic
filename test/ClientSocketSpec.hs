@@ -98,8 +98,8 @@ spec = describe "ccSocket" $ do
                 Timeout.timeout 5000000 (takeMVar seenFrom)
                     `shouldReturn` Just (loopback sharedPort)
   where
-    sharedPort = 15006 :: NS.PortNumber
-    remotePort = 15005 :: NS.PortNumber
+    sharedPort = testSharedPort
+    remotePort = testRemotePort
     loopback port = NS.SockAddrInet port $ NS.tupleToHostAddress (127, 0, 0, 1)
     ready var =
         Timeout.timeout 5000000 (takeMVar var) >>= \r -> case r of

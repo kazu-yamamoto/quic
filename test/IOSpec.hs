@@ -573,7 +573,7 @@ spec = do
         -- on.  It used to be the last socket any packet came in on, and the
         -- IPv4 old path was then challenged through the IPv6 socket.
         it "sends each path's packets on that path's socket" $ do
-            let sc46 = sc{scAddresses = [("127.0.0.1", 15003), ("::1", 15003)]}
+            let sc46 = sc{scAddresses = [("127.0.0.1", testServerPort), ("::1", testServerPort)]}
             testSpuriousMigration6 cc sc46 waitS
         it "challenges the old path too" $
             withTempDir "quic-old-path-qlog" $ \dir -> do
@@ -2592,7 +2592,7 @@ resetSizes lens = do
         NS.getAddrInfo
             (Just NS.defaultHints{NS.addrSocketType = NS.Datagram})
             (Just "127.0.0.1")
-            (Just "15003")
+            (Just $ show testServerPort)
     E.bracket (NS.openSocket addr) NS.close $ \s -> forM lens $ \len -> do
         _ <-
             NSB.sendTo s (BS.cons 0x40 $ BS.replicate (len - 1) 0x11) $ NS.addrAddress addr
@@ -2639,7 +2639,7 @@ testForgedPath cc sc waitS forge = do
                     NS.getAddrInfo
                         (Just NS.defaultHints{NS.addrSocketType = NS.Datagram})
                         (Just "127.0.0.1")
-                        (Just "15003")
+                        (Just $ show testServerPort)
                 E.bracket (NS.openSocket addr) NS.close $ \s ->
                     void $ NSB.sendTo s (forge ver dcid) $ NS.addrAddress addr
                 threadDelay 300000
@@ -2652,7 +2652,7 @@ testRebindPath :: C.ClientConfig -> ServerConfig -> IO () -> IO ()
 testRebindPath cc sc waitS = do
     paths <- newEmptyMVar
     -- Straight to the server: the relay would drop the new port.
-    let cc' = cc{C.ccPortName = "15003"}
+    let cc' = cc{C.ccPortName = show testServerPort}
     withAsync (pathEchoServer sc paths) $ \_ -> do
         waitS
         C.run cc' $ \conn -> do
