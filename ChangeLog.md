@@ -28,6 +28,8 @@
   [#350](https://github.com/kazu-yamamoto/quic/pull/350)
 * Do not take a FIN being sent for unsent when the peer closes
   [#351](https://github.com/kazu-yamamoto/quic/pull/351)
+* Start congestion control and the RTT afresh on a new path
+  [#352](https://github.com/kazu-yamamoto/quic/pull/352)
 
 ## 0.4.1
 
