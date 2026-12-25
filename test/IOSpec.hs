@@ -27,7 +27,7 @@ import Data.IORef
 import Data.Maybe (isNothing)
 import Data.Sequence qualified as Seq
 import GHC.Conc (getUncaughtExceptionHandler, setUncaughtExceptionHandler)
-import Network.Control (txfSent)
+import Network.Control (TxFlow (..), txfSent)
 import Network.Socket qualified as NS
 import Network.Socket.ByteString qualified as NSB
 import System.Directory (listDirectory)
@@ -735,6 +735,39 @@ spec = do
             withPipe (DropClientPacket []) $ testResetOvertakes cc sc waitS
         it "accepts a stream the peer is only blocked on" $ do
             withPipe (DropClientPacket []) $ testDataBlockedOpens cc sc waitS
+    -- RFC 9000 Sec 3.1: they may arrive before any other frame for a stream
+    -- the peer has opened, and used to be lost then.
+    describe "STOP_SENDING and MAX_STREAM_DATA before STREAM" $ do
+        let newServerConn = do
+                scz <- makeTestServerConfig
+                snd <$> makeConnections scz Version1
+            stopSending sid = StopSending sid $ ApplicationProtocolError 0
+        it "stops a stream before its data comes" $
+            withPipe (DropClientPacket []) $
+                testStopFirst cc sc waitS
+        it "raises the limit of a stream before its data comes" $ do
+            serverConn <- newServerConn
+            processFrame serverConn RTT1Level $ MaxStreamData 0 12345
+            mstrm <- findStream serverConn 0
+            case mstrm of
+                Nothing -> expectationFailure "no stream"
+                Just strm -> do
+                    txfLimit <$> atomically (readStreamFlowTx strm) `shouldReturn` 12345
+                    streamId <$> acceptStream serverConn `shouldReturn` 0
+        it "opens no stream again which has been closed" $ do
+            serverConn <- newServerConn
+            processFrame serverConn RTT1Level $ stopSending 0
+            Just strm <- findStream serverConn 0
+            delStream serverConn strm
+            processFrame serverConn RTT1Level $ stopSending 0
+            isNothing <$> findStream serverConn 0 `shouldReturn` True
+        it "refuses a stream past the limit" $ do
+            serverConn <- newServerConn
+            let n = initialMaxStreamsBidi $ getMyParameters serverConn
+                overLimit (TransportErrorIsSent StreamLimitError _) = True
+                overLimit _ = False
+            processFrame serverConn RTT1Level (stopSending $ fromIntegral n * 4)
+                `shouldThrow` overLimit
     describe "final size" $ do
         it "refuses a final size that is not the one already known" $ do
             withPipe (DropClientPacket []) $
@@ -1530,6 +1563,33 @@ testStopSending cc sc waitS =
         _ <- recvStream strm 1024
         stopStream strm (ApplicationProtocolError 0)
         threadDelay 3000000
+
+-- | STOP_SENDING comes first: the server still receives what is sent on the
+--   stream, and cannot send on it.
+testStopFirst :: C.ClientConfig -> ServerConfig -> IO () -> IO ()
+testStopFirst cc sc waitS = do
+    result <- newEmptyMVar
+    withAsync (server result) $ \_ -> do
+        waitS
+        C.run cc $ \conn -> do
+            waitEstablished conn
+            strm <- stream conn
+            putOutput conn $
+                OutControl RTT1Level [StopSending (streamId strm) $ ApplicationProtocolError 7]
+            threadDelay 100000
+            sendStream strm "question"
+            r <- Timeout.timeout 3000000 $ takeMVar result
+            r `shouldBe` Just ("question", True)
+  where
+    server result = run sc $ \conn -> do
+        strm <- acceptStream conn
+        bs <- recvStream strm 1024
+        stopped <-
+            (False <$ sendStream strm "answer") `E.catch` \e -> case e of
+                StreamIsClosed -> return True
+                _ -> E.throwIO e
+        putMVar result (bs, stopped)
+        threadDelay 1000000
 
 -- | 'resetStream' leaves nothing to wait for.  An application that resets a
 --   stream because 'sendStream' failed does so with the sending part closed
