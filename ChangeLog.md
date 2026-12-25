@@ -32,6 +32,8 @@
   [#352](https://github.com/kazu-yamamoto/quic/pull/352)
 * Report for how long an ACK was held back
   [#353](https://github.com/kazu-yamamoto/quic/pull/353)
+* Check what the peer says of the versions
+  [#354](https://github.com/kazu-yamamoto/quic/pull/354)
 
 ## 0.4.1
 
