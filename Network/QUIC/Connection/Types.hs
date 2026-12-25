@@ -434,6 +434,9 @@ data Connection = Connection
     , connForkCloser :: IORef (Microseconds -> IO () -> IO () -> IO ())
     -- ^ Forking the closer: how long it may run, its body, and what
     -- follows it however it ends
+    , connLateArrival :: TVar Bool
+    -- ^ Whether a datagram has come since the server's connection ended,
+    -- for the closer to answer.  Its 'connRecvQ' is closed by then
     , connServerStopping :: TVar (STM ())
     -- ^ Returning once the server is told to stop; never for a client
     , connAuthFailures  :: IORef Int64
@@ -560,6 +563,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     connNormalClose   <- newIORef Nothing
     connCloserOwnsSocket <- newIORef False
     connForkCloser    <- newIORef $ \_ body final -> void $ forkIO $ body `E.finally` final
+    connLateArrival   <- newTVarIO False
     connServerStopping <- newTVarIO retry
     connAuthFailures  <- newIORef 0
     connKeyPackets    <- newIORef 0
