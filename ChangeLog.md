@@ -12,6 +12,8 @@
   [#342](https://github.com/kazu-yamamoto/quic/pull/342)
 * Give the token its room in Initial packets
   [#343](https://github.com/kazu-yamamoto/quic/pull/343)
+* Acknowledge Initial and Handshake packets immediately
+  [#344](https://github.com/kazu-yamamoto/quic/pull/344)
 
 ## 0.4.1
 
