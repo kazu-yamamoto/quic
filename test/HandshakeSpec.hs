@@ -5,7 +5,7 @@ module HandshakeSpec where
 
 import Control.Concurrent
 import Control.Concurrent.Async (wait, withAsync)
-import Control.Concurrent.STM (check, readTVar, registerDelay)
+import Control.Concurrent.STM hiding (retry)
 import Control.Exception qualified as E
 import Control.Monad
 import Data.ByteString qualified as BS
@@ -126,6 +126,32 @@ spec = do
                 waitS
                 C.run cc (\conn -> waitEstablished conn >> retry <$> getConnectionInfo conn)
                     `shouldReturn` True
+        -- The token takes room of an Initial, which the CRYPTO frame was not
+        -- made smaller for: its end was cut off.
+        forM_ [(n, siz) | n <- [200, 400, 520], siz <- [1200, 1350]] $ \(n, siz) ->
+            it ("can handshake with a token of " ++ show n ++ " in packets of " ++ show siz) $ do
+                let cc = bigHello{ccPacketSize = Just siz} `withToken` n
+                testHandshake cc sc0 waitS FullHandshake
+        forM_ [900, 1300] $ \n ->
+            it ("can handshake with a token of " ++ show n ++ ", not using it") $
+                testHandshake (bigHello `withToken` n) sc0 waitS FullHandshake
+        -- The server has not asked for the Retry, so its parameters do not
+        -- agree with it.  Finding that takes the whole of the ClientHello.
+        it "divides the ClientHello again for the token of a Retry" $
+            E.bracket (forkIO $ S.run sc0 $ \_ -> threadDelay 2000000) killThread $ \_ -> do
+                waitS
+                withRetrying 15004 15003 (BS.replicate 180 0x41) $
+                    C.run bigHello{ccPortName = "15004", ccPacketSize = Just 1200} waitEstablished
+                        `shouldThrow` transportParameterError
+        it "divides CRYPTO frames without losing anything" $ do
+            let dat = BS.pack $ take 1000 $ cycle [0 ..]
+                parts = divideCrypto 300 [Ping, CryptoF 50 dat, CryptoF 1050 "abc"]
+                crypto = [(off, d) | CryptoF off d <- concat parts]
+            map (\fs -> sum [BS.length d | CryptoF _ d <- fs]) parts
+                `shouldBe` [300, 300, 300, 103]
+            BS.concat (map snd crypto) `shouldBe` dat <> "abc"
+            map fst crypto `shouldBe` [50, 350, 650, 950, 1050]
+            length (divideCrypto 300 []) `shouldBe` 1
         it "can handshake in the case of resumption" $ do
             let cc = testClientConfig
                 sc = sc0
@@ -621,6 +647,68 @@ testHandshake cc sc waitS mode = do
         waitEstablished conn
         handshakeMode <$> getConnectionInfo conn `shouldReturn` mode
         putMVar mvar ()
+
+-- | A client whose ClientHello takes more than a packet.
+bigHello :: ClientConfig
+bigHello = testClientConfig{ccGroups = [X25519MLKEM768, X25519]}
+
+withToken :: ClientConfig -> Int -> ClientConfig
+withToken cc n =
+    cc
+        { ccResumption =
+            (ccResumption cc)
+                { resumptionToken = BS.replicate n 0x41
+                , resumptionVersion = ccVersion cc
+                }
+        }
+
+transportParameterError :: QUICException -> Bool
+transportParameterError (TransportErrorIsSent TransportParameterError _) = True
+transportParameterError _ = False
+
+-- | Relaying between a client and a server, answering the first Initial with
+--   a Retry of the token.
+withRetrying :: NS.PortNumber -> NS.PortNumber -> BS.ByteString -> IO a -> IO a
+withRetrying from to token action =
+    E.bracket (udp from) NS.close $ \sc -> E.bracket (udp 0) NS.close $ \ss -> do
+        client <- newEmptyMVar
+        over <- newTVarIO False
+        -- Told to stop: on Windows, a thread in a plain receive cannot be
+        -- cancelled.
+        let recvEach sock act = do
+                r <- NSB.recvFromWith sock 2048 (check =<< readTVar over)
+                case r of
+                    Left () -> return ()
+                    Right (b, sa) -> act b sa >> recvEach sock act
+            up = recvEach sc $ \b c -> do
+                let (dcid, r) = cidAt 5 b
+                    (scid, _) = cidAt r b
+                    answer = RetryPacket (versionOf b) scid (toCID "retrying") token (Left dcid)
+                first <- tryPutMVar client (c, dcid)
+                if first
+                    then encodeRetryPacket answer >>= \x -> void $ NSB.sendTo sc x c
+                    else do
+                        -- What was sent before the Retry arrived is dropped.
+                        (_, dcid0) <- readMVar client
+                        when (dcid /= dcid0) $ void $ NSB.sendTo ss b server
+            down = recvEach ss $ \b _ -> readMVar client >>= void . NSB.sendTo sc b . fst
+        withAsync up $ \_ -> withAsync down $ \_ ->
+            action `E.finally` atomically (writeTVar over True)
+  where
+    server = local to
+    local p = NS.SockAddrInet p $ NS.tupleToHostAddress (127, 0, 0, 1)
+    udp p = do
+        s <- NS.socket NS.AF_INET NS.Datagram NS.defaultProtocol
+        NS.bind s $ local p
+        return s
+    versionOf b =
+        Version $
+            BS.foldl' (\a w -> a * 256 + fromIntegral w) 0 $
+                BS.take 4 $
+                    BS.drop 1 b
+    cidAt i b =
+        let n = fromIntegral $ BS.index b i
+         in (toCID $ BS.take n $ BS.drop (i + 1) b, i + 1 + n)
 
 query :: BS.ByteString -> Connection -> IO ()
 query content conn = do

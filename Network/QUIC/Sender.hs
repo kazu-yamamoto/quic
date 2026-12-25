@@ -267,7 +267,7 @@ sendPingPacket conn lvl = do
     when ok $ do
         let ldcc = connLDCC conn
         mp <- releaseOldest ldcc lvl
-        (frames, resets) <- case mp of
+        (allFrames, resets) <- case mp of
             Just spkt -> do
                 qlogDebug conn $ Debug "probe old"
                 let PlainPacket _ plain0 = spPlainPacket spkt
@@ -289,6 +289,15 @@ sendPingPacket conn lvl = do
                     Nothing -> do
                         qlogDebug conn $ Debug "probe ping"
                         return ([Ping], emptyStreamResets)
+        -- What a Retry's token has left no room for follows the probe.
+        fitted <- fitCrypto conn lvl allFrames
+        let (frames, rest) = case fitted of
+                [] -> ([], [])
+                fs : fss -> (fs, fss)
+        unless (null rest) $ do
+            hdr <- mkHeader conn lvl
+            forM_ rest $ \fs ->
+                putOutput conn $ OutRetrans (PlainPacket hdr (Plain (Flags 0) 0 fs 0)) resets
         -- A probe must elicit an ACK, whatever was left of the packet.
         let frames' = if any ackEliciting frames then frames else Ping : frames
         xs <- construct conn lvl frames' False
@@ -526,7 +535,9 @@ sendOutput conn (OutPathProbe pathInfo mcid frames) =
 sendOutput conn (OutRetrans (PlainPacket hdr0 plain0) resets) = do
     frames <- adjustForRetransmit conn resets $ plainFrames plain0
     let lvl = levelFromHeader hdr0
-    construct conn lvl frames False >>= sendPacket conn . withStreamResets resets
+    fitted <- fitCrypto conn lvl frames
+    forM_ fitted $ \fs ->
+        construct conn lvl fs False >>= sendPacket conn . withStreamResets resets
 
 levelFromHeader :: Header -> EncryptionLevel
 levelFromHeader hdr
@@ -589,13 +600,30 @@ datagramBytes fs = sum [1 + 8 + BS.length dat | Datagram _ dat <- fs]
 limitationC :: Int
 limitationC = 1024
 
+-- | How much CRYPTO data a packet of the level may carry.  The token of a
+--   client's Initial, which the server chooses, takes its room.
+cryptoLimit :: Connection -> EncryptionLevel -> IO Int
+cryptoLimit conn InitialLevel = do
+    maxSiz <- getMaxPacketSize conn
+    min limitationC . cryptoRoom maxSiz <$> getToken conn
+cryptoLimit _ _ = return limitationC
+
+-- | The frames to be sent again, divided into packets.  A CRYPTO frame may
+--   have been made before a Retry gave a longer token.
+fitCrypto :: Connection -> EncryptionLevel -> [Frame] -> IO [[Frame]]
+fitCrypto conn InitialLevel frames = do
+    most <- cryptoLimit conn InitialLevel
+    return $ divideCrypto most frames
+fitCrypto _ _ frames = return [frames]
+
 thresholdC :: Int
 thresholdC = 200
 
 sendCryptoFragments :: Connection -> [(EncryptionLevel, CryptoData)] -> IO ()
 sendCryptoFragments _ [] = return ()
-sendCryptoFragments conn lcs = do
-    loop limitationC id lcs
+sendCryptoFragments conn lcs@((lvl0, _) : _) = do
+    room <- cryptoLimit conn lvl0
+    loop room id lcs
   where
     multilevel = length lcs >= 2
     loop
