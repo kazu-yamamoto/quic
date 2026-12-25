@@ -449,6 +449,27 @@ openStream conn sid
         new <- claimPeerStream conn sid
         if new then Just <$> addStream conn sid else return Nothing
 
+-- | For a frame about our sending part of a stream, which may come before
+--   any other for one the peer has opened (RFC 9000 Sec 3.1 and 3.2): the
+--   stream is opened then.  Nothing is done for one closed already.
+withPeerStream
+    :: Connection -> StreamId -> ReasonPhrase -> (Stream -> IO ()) -> IO ()
+withPeerStream conn sid emsg action = do
+    mstrm0 <- findStream conn sid
+    case mstrm0 of
+        Just strm -> action strm
+        Nothing -> do
+            streamNotCreatedYet conn sid emsg
+            unless (isInitiated conn sid) $ do
+                updatePeerStreamId conn sid
+                -- FLOW CONTROL: MAX_STREAMS: recv: rejecting if over my limit
+                ok <- checkRxMaxStreams conn sid
+                unless ok $ closeConnection conn StreamLimitError "stream id is too large"
+                mstrm <- openStream conn sid
+                case mstrm of
+                    Nothing -> return ()
+                    Just strm -> action strm >> deliverStream conn Nothing strm
+
 -- | Handing a stream the peer opened to the application, if it is new to us.
 deliverStream :: Connection -> Maybe Stream -> Stream -> IO ()
 deliverStream conn found strm =
@@ -749,18 +770,15 @@ processFrame conn lvl (StopSending sid err) = do
         closeConnection conn ProtocolViolation "STOP_SENDING"
     when (isReceiveOnly conn sid) $
         closeConnection conn StreamStateError "Receive-only stream"
-    mstrm <- findStream conn sid
-    case mstrm of
-        Nothing -> streamNotCreatedYet conn sid "No such stream for STOP_SENDING"
-        Just strm -> do
-            -- Once per stream, however often the peer asks: a reset sending
-            -- part has said all it will (RFC 9000, section 3.5).
-            reset <- isTxStreamReset strm
-            unless reset $ do
-                -- No more STREAM frames may go out on it.  Without this,
-                -- 'sendStream' went on working after the RESET_STREAM.
-                finalSize <- resetTxStream strm
-                sendFrames conn (replyLevel lvl) [ResetStream sid err finalSize]
+    withPeerStream conn sid "No such stream for STOP_SENDING" $ \strm -> do
+        -- Once per stream, however often the peer asks: a reset sending
+        -- part has said all it will (RFC 9000, section 3.5).
+        reset <- isTxStreamReset strm
+        unless reset $ do
+            -- No more STREAM frames may go out on it.  Without this,
+            -- 'sendStream' went on working after the RESET_STREAM.
+            finalSize <- resetTxStream strm
+            sendFrames conn (replyLevel lvl) [ResetStream sid err finalSize]
 processFrame _ _ (CryptoF _ "") = return ()
 processFrame conn lvl (CryptoF off cdat) = do
     when (lvl == RTT0Level) $
@@ -821,10 +839,8 @@ processFrame conn lvl (MaxStreamData sid n) = do
         closeConnection conn ProtocolViolation "MAX_STREAM_DATA in Initial or Handshake"
     when (isReceiveOnly conn sid) $
         closeConnection conn StreamStateError "Receive-only stream"
-    mstrm <- findStream conn sid
-    case mstrm of
-        Nothing -> streamNotCreatedYet conn sid "No such stream for MAX_STREAM_DATA"
-        Just strm -> setTxMaxStreamData strm n
+    withPeerStream conn sid "No such stream for MAX_STREAM_DATA" $ \strm ->
+        setTxMaxStreamData strm n
 processFrame conn lvl (MaxStreams dir n) = do
     when (lvl == InitialLevel || lvl == HandshakeLevel) $
         closeConnection conn ProtocolViolation "MAX_STREAMS in Initial or Handshake"
