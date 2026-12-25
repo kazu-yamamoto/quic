@@ -16,6 +16,8 @@
   [#344](https://github.com/kazu-yamamoto/quic/pull/344)
 * Merge control frames only where they fit in a packet
   [#345](https://github.com/kazu-yamamoto/quic/pull/345)
+* Expand and convert CONNECTION_CLOSE in the handshake
+  [#346](https://github.com/kazu-yamamoto/quic/pull/346)
 
 ## 0.4.1
 
