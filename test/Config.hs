@@ -20,6 +20,7 @@ module Config (
     withPipeStray,
     Scenario (..),
     newSessionManager,
+    takeResumptionInfo,
 ) where
 
 import Control.Concurrent
@@ -544,6 +545,18 @@ sessionManager ref =
             Just (s, d)
                 | s == sid -> return $ Just d
                 | otherwise -> return Nothing
+
+-- | 'getResumptionInfo' once the session ticket has come, which a busy
+--   machine may delay.
+takeResumptionInfo :: Connection -> IO ResumptionInfo
+takeResumptionInfo conn = go (500 :: Int)
+  where
+    go 0 = fail "no session ticket"
+    go n = do
+        res <- getResumptionInfo conn
+        if isResumptionPossible res
+            then return res
+            else threadDelay 10000 >> go (n - 1)
 
 -- | How long 'DelayClientPacket' and 'DelayServerPacket' hold a datagram.
 delayTime :: Int

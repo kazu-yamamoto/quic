@@ -172,8 +172,7 @@ spec = do
                     takeMVar mvar
                     C.run cc0RTT $ \conn -> do
                         waitEstablished conn
-                        threadDelay 50000
-                        getResumptionInfo conn
+                        takeResumptionInfo conn
 
             -- Phase 2
             let cc2 = cc0RTT{ccResumption = res, ccUse0RTT = True}
@@ -445,8 +444,7 @@ testDatagram0RTT cc1 sc1 = do
             takeMVar mvar
             C.run cc1 $ \conn -> do
                 waitEstablished conn
-                threadDelay 50000
-                getResumptionInfo conn
+                takeResumptionInfo conn
 
     -- Phase 2: 0-RTT connection with datagram
     let cc2 = cc1{ccResumption = res, ccUse0RTT = True}
@@ -498,8 +496,7 @@ testDatagram0RTTRejected cc1 scInit scLower = do
             takeMVar mvar
             C.run cc1 $ \conn -> do
                 waitEstablished conn
-                threadDelay 50000
-                getResumptionInfo conn
+                takeResumptionInfo conn
     let cc2 = cc1{ccResumption = res, ccUse0RTT = True}
     mvar2 <- newEmptyMVar
     let scLower' =
@@ -545,8 +542,7 @@ testDatagram0RTTDowngrade cc1 scInit scDowngrade = do
             takeMVar mvar
             C.run cc1 $ \conn -> do
                 waitEstablished conn
-                threadDelay 50000
-                getResumptionInfo conn
+                takeResumptionInfo conn
 
     -- Phase 2: reconnect with downgraded server params; client should detect and reject
     let cc2 = cc1{ccResumption = res, ccUse0RTT = True}

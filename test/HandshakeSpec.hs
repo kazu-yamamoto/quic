@@ -923,8 +923,7 @@ test0RTTFlowControl cc1 sc waitS = do
         waitS
         res <- C.run cc1 $ \conn -> do
             query "first" conn
-            threadDelay 50000
-            getResumptionInfo conn
+            takeResumptionInfo conn
         threadDelay 50000
         let cc2 = cc1{ccResumption = res, ccUse0RTT = True}
         C.run cc2 $ \conn -> do
@@ -965,8 +964,7 @@ test0RTTSendsEarly sc waitS =
         withPipe (DropServerPacket []) $ do
             res <- C.run testClientConfigR $ \conn -> do
                 query "first" conn
-                threadDelay 50000
-                getResumptionInfo conn
+                takeResumptionInfo conn
             putMVar resVar res
         res <- takeMVar resVar
         threadDelay 50000
@@ -1039,8 +1037,7 @@ testHandshake2With' through early cc1 sc waitS (mode1, mode2) use0RTT = do
     runClient cc mode action = C.run cc $ \conn -> do
         void $ action conn
         handshakeMode <$> getConnectionInfo conn `shouldReturn` mode
-        threadDelay 50000
-        getResumptionInfo conn
+        takeResumptionInfo conn
     client mvar = do
         waitS
         res <- runClient cc1 mode1 (query "first") >>= through
@@ -1088,15 +1085,16 @@ testHandshake3 cc1 cc2 sc waitS selector = do
 --   resumption information.
 resumeFrom :: ClientConfig -> ServerConfig -> IO () -> IO ResumptionInfo
 resumeFrom cc sc waitS =
-    E.bracket (forkIO $ S.run sc1 serv) killThread $ \_ -> do
+    -- The server is waited for: on Windows, one still ending takes what is
+    -- for the next, on the same port.
+    withAsync (S.run sc1 serv) $ \_ -> do
         waitS
         C.run cc $ \conn -> do
             s <- stream conn
             sendStream s "first"
             shutdownStream s
             _ <- recvStream s 1024
-            threadDelay 50000
-            getResumptionInfo conn
+            takeResumptionInfo conn
   where
     sc1 = sc{scParameters = (scParameters sc){initialMaxStreamsBidi = 100}}
     serv conn = do
@@ -1202,6 +1200,8 @@ testLowered0RTT cc1 sc waitS lower = do
         C.run cc1{ccResumption = res, ccUse0RTT = True} $ \conn -> do
             s <- stream conn
             sendStream s "x"
+            -- The mode says nothing before.
+            waitEstablished conn
             threadDelay 1000000
             handshakeMode <$> getConnectionInfo conn
   where
