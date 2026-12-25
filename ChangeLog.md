@@ -34,6 +34,8 @@
   [#353](https://github.com/kazu-yamamoto/quic/pull/353)
 * Check what the peer says of the versions
   [#354](https://github.com/kazu-yamamoto/quic/pull/354)
+* Pick free ports for the tests
+  [#355](https://github.com/kazu-yamamoto/quic/pull/355)
 
 ## 0.4.1
 
