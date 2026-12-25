@@ -197,36 +197,54 @@ closure'' conn ldcc frame = do
             )
             (freeBufs >> clos)
 
+-- | The datagram telling the peer.  Until the handshake is over, the peer
+--   may not have the keys of the level we are at, and is told in Initial too.
 encodeCC :: Connection -> Buffer -> BufferSize -> Frame -> IO Int
-encodeCC conn sendbuf0 bufsiz0 frame = do
-    lvl0 <- getEncryptionLevel conn
-    let lvl
-            | lvl0 == RTT0Level = InitialLevel
-            | otherwise = lvl0
-    if lvl == HandshakeLevel
-        then do
-            siz0 <- encCC sendbuf0 bufsiz0 InitialLevel
-            let sendbuf1 = sendbuf0 `plusPtr` siz0
-                bufsiz1 = bufsiz0 - siz0
-            siz1 <- encCC sendbuf1 bufsiz1 HandshakeLevel
-            return (siz0 + siz1)
-        else
-            encCC sendbuf0 bufsiz0 lvl
+encodeCC conn sendbuf bufsiz frame = do
+    lvl <- getEncryptionLevel conn
+    let lvls = case lvl of
+            RTT1Level -> [RTT1Level]
+            HandshakeLevel -> [InitialLevel, HandshakeLevel]
+            _ -> [InitialLevel]
+    pkts <- encode Nothing lvls
+    let siz = total pkts
+        hasInitial = InitialLevel `elem` map fst pkts
+    -- RFC 9000 Sec 14.1: a client expands what carries an Initial packet,
+    -- or the server discards it.
+    if isClient conn && hasInitial && siz < defaultQUICPacketSize
+        then total <$> encode (Just defaultQUICPacketSize) (map fst pkts)
+        else return siz
   where
-    encCC sendbuf bufsiz lvl = do
+    total = sum . map snd
+    -- The packets there were keys for, one after the other, with their
+    -- sizes.  The last is expanded so that they take the size, if given.
+    encode mtotal = go 0
+      where
+        go _ [] = return []
+        go off (lvl : lvls) = do
+            let mlen
+                    | null lvls = subtract off <$> mtotal
+                    | otherwise = Nothing
+            siz <- encCC (sendbuf `plusPtr` off) (bufsiz - off) lvl mlen
+            if siz > 0
+                then ((lvl, siz) :) <$> go (off + siz) lvls
+                else go off lvls
+    encCC buf len lvl mlen = do
         header <- mkHeader conn lvl
         mypn <- nextPacketNumber conn
-        let plain = Plain (Flags 0) mypn [frame] 0
+        let plain = Plain (Flags 0) mypn [closeFrameFor lvl frame] 0
             ppkt = PlainPacket header plain
-            res = SizedBuffer sendbuf bufsiz
-        siz <- fst <$> encodePlainPacket conn res ppkt Nothing
-        if siz >= 0
-            then do
-                now <- getTimeMicrosecond
-                qlogSent conn ppkt now
-                return siz
-            else
-                return 0
+        siz <- fst <$> encodePlainPacket conn (SizedBuffer buf len) ppkt mlen
+        when (siz > 0) $ getTimeMicrosecond >>= qlogSent conn ppkt
+        return siz
+
+-- | RFC 9000 Sec 10.2.3: what the application says is not for Initial and
+--   Handshake packets, which carry a CONNECTION_CLOSE of type 0x1c instead.
+closeFrameFor :: EncryptionLevel -> Frame -> Frame
+closeFrameFor lvl ConnectionCloseApp{}
+    | lvl `elem` [InitialLevel, HandshakeLevel] =
+        ConnectionClose ApplicationError 0 ""
+closeFrameFor _ frame = frame
 
 -- The fourth argument receives a datagram within the given time,
 -- answering 'False' if none came.

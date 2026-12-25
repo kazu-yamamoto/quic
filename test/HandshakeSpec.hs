@@ -154,6 +154,49 @@ spec = do
                 withRetrying 15004 15003 (BS.replicate 180 0x41) $
                     C.run bigHello{ccPortName = "15004", ccPacketSize = Just 1200} waitEstablished
                         `shouldThrow` transportParameterError
+        -- The CONNECTION_CLOSE was not, and the server discards such a one.
+        it "expands every datagram of a client with an Initial packet [Transport 14.1]" $ do
+            sizes <- newIORef []
+            over <- newTVarIO False
+            E.bracket (NS.socket NS.AF_INET NS.Datagram NS.defaultProtocol) NS.close $ \s -> do
+                NS.bind s $ NS.SockAddrInet 15004 $ NS.tupleToHostAddress (127, 0, 0, 1)
+                let collect = do
+                        r <- NSB.recvFromWith s 2048 (check =<< readTVar over)
+                        case r of
+                            Left () -> return ()
+                            Right (b, _) -> modifyIORef' sizes (BS.length b :) >> collect
+                withAsync collect $ \_ -> do
+                    -- The ClientHello, not answered, then the end.
+                    void
+                        ( Timeout.timeout 100000 $
+                            C.run testClientConfig{ccPortName = "15004"} waitEstablished
+                        )
+                        `E.finally` (threadDelay 50000 >> atomically (writeTVar over True))
+            ns <- readIORef sizes
+            length ns `shouldSatisfy` (>= 2)
+            filter (< 1200) ns `shouldBe` []
+        it "keeps the application's reason out of the handshake [Transport 10.2.3]" $ do
+            stopRef <- newEmptyMVar
+            let sc =
+                    sc0
+                        { scCloseReason = (ApplicationProtocolError 0x100, "secret")
+                        , scShutdownGrace = 0
+                        , scInstallShutdownHandler = putMVar stopRef
+                        }
+                -- Without the client's Finished, the server's is not over.
+                noFinished lcs = (filter ((/= HandshakeLevel) . fst) lcs, False)
+                cc =
+                    testClientConfig
+                        { ccHooks = (ccHooks testClientConfig){onTLSHandshakeCreated = noFinished}
+                        }
+                converted (TransportErrorIsReceived ApplicationError "") = True
+                converted _ = False
+            E.bracket (forkIO $ S.run sc $ \_ -> threadDelay 2000000) killThread $ \_ -> do
+                waitS
+                C.run
+                    cc
+                    (\_ -> threadDelay 100000 >> join (takeMVar stopRef) >> threadDelay 3000000)
+                    `shouldThrow` converted
         it "divides CRYPTO frames without losing anything" $ do
             let dat = BS.pack $ take 1000 $ cycle [0 ..]
                 parts = divideCrypto 300 [Ping, CryptoF 50 dat, CryptoF 1050 "abc"]
