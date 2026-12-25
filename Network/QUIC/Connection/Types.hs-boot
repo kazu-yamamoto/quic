@@ -7,6 +7,8 @@ import Network.Control (RxFlow)
 data Connection
 
 waitFinishedSTM :: Connection -> STM a
+
+waitFinSettledSTM :: Connection -> STM ()
 connectionEndedSTM :: Connection -> STM ()
 connReassCost :: Connection -> IORef Int
 flowRx :: Connection -> IORef RxFlow

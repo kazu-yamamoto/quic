@@ -736,6 +736,28 @@ spec = do
             withPipe (DropClientPacket []) $ testResetOvertakes cc sc waitS
         it "accepts a stream the peer is only blocked on" $ do
             withPipe (DropClientPacket []) $ testDataBlockedOpens cc sc waitS
+    -- A peer may close as soon as it has the FIN, before the sender has
+    -- marked it as sent: 'shutdownStream' took it for unsent then.
+    describe "waiting for the FIN to go out" $ do
+        let endedConn = do
+                scz <- makeTestServerConfig
+                (conn, _) <- makeConnections scz Version1
+                strm <- addStream conn 0
+                setConnectionEnd conn $ E.toException $ ConnectionIsClosed ""
+                return (conn, strm)
+            closed (ConnectionIsClosed _) = True
+            closed _ = False
+        it "waits for the mark if the connection ends while it is being sent" $ do
+            (conn, strm) <- endedConn
+            atomically $ writeTVar (connFinSending conn) True
+            withAsync (waitFinTx strm) $ \a -> do
+                Timeout.timeout 50000 (wait a) `shouldReturn` Nothing
+                syncFinTx strm
+                atomically $ writeTVar (connFinSending conn) False
+                Timeout.timeout 1000000 (wait a) `shouldReturn` Just ()
+        it "throws if the connection ends before it is sent" $ do
+            (_, strm) <- endedConn
+            waitFinTx strm `shouldThrow` closed
     -- RFC 9000 Sec 3.1: they may arrive before any other frame for a stream
     -- the peer has opened, and used to be lost then.
     describe "STOP_SENDING and MAX_STREAM_DATA before STREAM" $ do
