@@ -22,6 +22,8 @@
   [#347](https://github.com/kazu-yamamoto/quic/pull/347)
 * Repeat CONNECTION_CLOSE while the peer talks on
   [#348](https://github.com/kazu-yamamoto/quic/pull/348)
+* Match an Initial by the CID the client chose for the server
+  [#349](https://github.com/kazu-yamamoto/quic/pull/349)
 
 ## 0.4.1
 
