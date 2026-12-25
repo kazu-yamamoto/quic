@@ -330,11 +330,19 @@ setPeerParams conn ctx peerExts = do
         let vi = case versionInformation params of
                 Nothing -> VersionInfo Version1 [Version1]
                 Just vi0 -> vi0
-        when (vi == brokenVersionInfo) sendCCParamError
-        when (Negotiation `elem` otherVersions vi) sendCCParamError
+        -- One that could not be parsed, 'brokenVersionInfo', has a zero too.
+        when (Negotiation `elem` chosenVersion vi : otherVersions vi) sendCCParamError
+        -- RFC 9368 Sec 4: a server checks what the client chose.
+        case versionInformation params of
+            Just (VersionInfo chosen available) | isServer conn -> do
+                when (chosen `notElem` available) sendCCParamError
+                -- Not the version we may have moved to since.
+                when (chosen /= getOriginalVersion conn) sendCCVNError
+            _ -> return ()
         -- Always False for servers
         isICVN <- getIncompatibleVN conn
         when isICVN $ do
+            when (isNothing $ versionInformation params) sendCCVNError
             -- Validating Other Version fields.
             verInfo <- getVersionInfo conn
             let myVer = chosenVersion verInfo
