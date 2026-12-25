@@ -30,6 +30,8 @@
   [#351](https://github.com/kazu-yamamoto/quic/pull/351)
 * Start congestion control and the RTT afresh on a new path
   [#352](https://github.com/kazu-yamamoto/quic/pull/352)
+* Report for how long an ACK was held back
+  [#353](https://github.com/kazu-yamamoto/quic/pull/353)
 
 ## 0.4.1
 
