@@ -291,6 +291,8 @@ data PathInfo = PathInfo
     , pathSocket :: Maybe Socket
     -- ^ A server's socket for the path, the one its packets came in on.
     --   'Nothing' for a client, which sends on the connection's socket.
+    , pathNumber :: TVar Int
+    -- ^ From 'startPath', once the path is in use
     }
 
 newPathInfo :: SockAddr -> IO PathInfo
@@ -307,6 +309,7 @@ newPathInfo' pathSocket received peerSockAddr = do
     addressValidated <- newTVarIO False
     pathProbedShort <- newTVarIO False
     pathAbandoned <- newTVarIO False
+    pathNumber <- newTVarIO 0
     return PathInfo{..}
 
 ----------------------------------------------------------------

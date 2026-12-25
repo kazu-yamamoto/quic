@@ -6,6 +6,7 @@ module Network.QUIC.Recovery.LossRecovery (
     onPacketReceived,
     onAckReceived,
     onPacketNumberSpaceDiscarded,
+    onPathValidated,
 ) where
 
 import Control.Concurrent.STM
@@ -50,10 +51,7 @@ onPacketSentCC :: LDCC -> SentPacket -> IO ()
 onPacketSentCC ldcc@LDCC{..} sentPacket = metricsUpdated ldcc $
     atomically $
         modifyTVar' recoveryCC $ \cc ->
-            cc
-                { bytesInFlight = bytesInFlight cc + inFlightBytes sentPacket
-                , numOfAckEliciting = numOfAckEliciting cc + countAckEli sentPacket
-                }
+            addInFlight cc sentPacket
 
 ----------------------------------------------------------------
 
@@ -92,7 +90,7 @@ onAckReceived ldcc@LDCC{..} lvl ackInfo@(AckInfo largestAcked _ _) ackDelay = do
                 $ do
                     rtt <- getElapsedTimeMicrosecond $ spTimeSent lastPkt
                     let latestRtt = max rtt kGranularity
-                    updateRTT ldcc lvl latestRtt ackDelay
+                    updateRTT ldcc lvl (spPath lastPkt) latestRtt ackDelay
 
             {- fimxe
             -- Process ECN information if present.
@@ -160,20 +158,16 @@ onPacketsAcked ldcc@LDCC{..} ackedPackets = metricsUpdated ldcc $ do
             ccMode newcc
   where
     modify maxPktSiz cc@CC{..} =
-        cc
-            { bytesInFlight = bytesInFlight'
-            , congestionWindow = congestionWindow'
+        (foldl' removeInFlight cc ackedPackets)
+            { congestionWindow = congestionWindow'
             , bytesAcked = bytesAcked'
             , ccMode = ccMode'
-            , numOfAckEliciting = numOfAckEliciting'
             }
       where
-        (bytesInFlight', congestionWindow', bytesAcked', ccMode', numOfAckEliciting') =
-            foldl'
-                (.+)
-                (bytesInFlight, congestionWindow, bytesAcked, ccMode, numOfAckEliciting)
-                ackedPackets
-        (bytes, cwin, acked, _, cnt) .+ sp@SentPacket{..} = (bytes', cwin', acked', mode', cnt')
+        (congestionWindow', bytesAcked', ccMode') =
+            foldl' (.+) (congestionWindow, bytesAcked, ccMode) $
+                Seq.filter (isCounted cc) ackedPackets
+        (cwin, acked, _) .+ sp@SentPacket{..} = (cwin', acked', mode')
           where
             isRecovery = inCongestionRecovery spTimeSent congestionRecoveryStartTime
             -- What this packet cost the window, which is nothing unless it
@@ -182,9 +176,7 @@ onPacketsAcked ldcc@LDCC{..} ackedPackets = metricsUpdated ldcc $ do
             -- right number for the window to grow by, since a packet that
             -- spent no window is no evidence that more is available.
             sz = inFlightBytes sp
-            bytes' = bytes - sz
             ackedA = acked + sz
-            cnt' = cnt - countAckEli sp
             (cwin', acked', mode')
                 -- Do not increase congestion window in recovery period.
                 | isRecovery = (cwin, acked, Recovery)
@@ -210,3 +202,12 @@ onPacketNumberSpaceDiscarded ldcc lvl = do
     qlogDebug ldcc $ Debug (label <> " discarded")
     void $ discard ldcc lvl
     setLossDetectionTimer ldcc
+
+----------------------------------------------------------------
+
+-- | The peer answered on the path of the number, which may be new.
+onPathValidated :: LDCC -> Int -> IO ()
+onPathValidated ldcc path = do
+    pktSiz <- getMaxPacketSize ldcc
+    new <- resetForPath ldcc pktSiz path
+    when new $ setLossDetectionTimer ldcc

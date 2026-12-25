@@ -55,9 +55,9 @@ getLossTimeAndSpace LDCC{..} =
 
 getPtoTimeAndSpace :: LDCC -> IO (Maybe (TimeMicrosecond, EncryptionLevel))
 getPtoTimeAndSpace ldcc@LDCC{..} = do
-    -- Arm PTO from now when there are no inflight packets.
+    -- Arm PTO from now when no ack-eliciting packet is in flight, on any path.
     CC{..} <- readTVarIO recoveryCC
-    if bytesInFlight <= 0
+    if numOfAckEliciting <= 0
         then do
             validated <- peerCompletedAddressValidation ldcc
             if validated
@@ -254,7 +254,7 @@ onLossDetectionTimeout ldcc@LDCC{..} = do
                 setLossDetectionTimer ldcc
             PTO -> do
                 CC{..} <- readTVarIO recoveryCC
-                if bytesInFlight > 0
+                if numOfAckEliciting > 0
                     then do
                         -- PTO. Send new data if available, else retransmit old data.
                         -- If neither is available, send a single PING frame.

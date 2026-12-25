@@ -65,8 +65,10 @@ releaseOldest ldcc@LDCC{..} lvl = do
 onPacketsLost :: LDCC -> Seq SentPacket -> IO ()
 onPacketsLost ldcc@LDCC{..} lostPackets = do
     decreaseCC ldcc lostPackets
+    counted <- isCounted <$> readTVarIO recoveryCC
     -- RFC 9002 B.8: only packets in flight make a congestion event.  An
     -- ACK-only packet lost used to halve the window.
+    let inflight = Seq.filter (\p -> counted p && inFlightBytes p > 0) lostPackets
     case Seq.viewr inflight of
         EmptyR -> return ()
         _ :> lastPkt -> do
@@ -76,19 +78,13 @@ onPacketsLost ldcc@LDCC{..} lostPackets = do
             onCongestionEvent ldcc inflight isRecovery
     mapM_ (qlogPacketLost ldcc . LostPacket) lostPackets
   where
-    inflight = Seq.filter ((> 0) . inFlightBytes) lostPackets
     onCongestionEvent = updateCC
 
 ----------------------------------------------------------------
 
-decreaseCC :: (Functor m, Foldable m) => LDCC -> m SentPacket -> IO ()
-decreaseCC ldcc@LDCC{..} packets = do
-    let sentBytes = sum' (inFlightBytes <$> packets)
-        num = sum' (countAckEli <$> packets)
+decreaseCC :: Foldable m => LDCC -> m SentPacket -> IO ()
+decreaseCC ldcc@LDCC{..} packets =
     metricsUpdated ldcc $
         atomically $
             modifyTVar' recoveryCC $ \cc ->
-                cc
-                    { bytesInFlight = bytesInFlight cc - sentBytes
-                    , numOfAckEliciting = numOfAckEliciting cc - num
-                    }
+                foldl' removeInFlight cc packets
