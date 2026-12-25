@@ -175,6 +175,33 @@ spec = do
             ns <- readIORef sizes
             length ns `shouldSatisfy` (>= 2)
             filter (< 1200) ns `shouldBe` []
+        -- After the first two, a server that had closed answered nothing.
+        -- However often the client is heard: a pause ended it too.
+        forM_ [(5000, 110), (20000, 30), (100000, 6)] $ \(interval, times) -> do
+            let title = "repeats CONNECTION_CLOSE for a client heard every "
+                ms = show (interval `div` 1000)
+            it (title ++ ms ++ " ms [Transport 10.2.1]") $ do
+                fin <- newEmptyMVar
+                deaf <- newTVarIO False
+                lost <- newIORef (0 :: Int)
+                let server conn = waitEstablished conn >> takeMVar fin
+                    -- What the server says once it closes does not arrive.
+                    fromServer = do
+                        d <- readTVarIO deaf
+                        when d $ atomicModifyIORef' lost $ \n -> (n + 1, ())
+                        return $ not d
+                withAsync (S.run sc0 server) $ \_ -> do
+                    waitS
+                    withRelay 15004 15003 fromServer $
+                        C.run testClientConfig{ccPortName = "15004"} $ \conn -> do
+                            waitEstablished conn
+                            strm <- stream conn
+                            threadDelay 200000
+                            atomically $ writeTVar deaf True
+                            putMVar fin ()
+                            replicateM_ times $ sendStream strm "x" >> threadDelay interval
+                            -- Within a second: a Stateless Reset may come after that.
+                            readIORef lost >>= (`shouldSatisfy` (> 2))
         it "keeps the application's reason out of the handshake [Transport 10.2.3]" $ do
             stopRef <- newEmptyMVar
             let sc =
@@ -719,6 +746,36 @@ withToken cc n =
 transportParameterError :: QUICException -> Bool
 transportParameterError (TransportErrorIsSent TransportParameterError _) = True
 transportParameterError _ = False
+
+-- | Relaying between a client and a server, passing what the server says
+--   when the action tells to.
+withRelay :: NS.PortNumber -> NS.PortNumber -> IO Bool -> IO a -> IO a
+withRelay from to fromServer action =
+    E.bracket (udp from) NS.close $ \sc -> E.bracket (udp 0) NS.close $ \ss -> do
+        client <- newEmptyMVar
+        over <- newTVarIO False
+        let recvEach sock act = do
+                r <- NSB.recvFromWith sock 2048 (check =<< readTVar over)
+                case r of
+                    Left () -> return ()
+                    Right (b, sa) -> act b sa >> recvEach sock act
+            up = recvEach sc $ \b sa -> do
+                -- What an earlier client left behind, a short packet, is not
+                -- from the client of this test.
+                when (BS.length b >= 1200) $ void $ tryPutMVar client sa
+                latched <- tryReadMVar client
+                when (latched == Just sa) $ void $ NSB.sendTo ss b $ local to
+            down = recvEach ss $ \b _ -> do
+                pass <- fromServer
+                when pass $ readMVar client >>= void . NSB.sendTo sc b
+        withAsync up $ \u -> withAsync down $ \d ->
+            action `E.finally` (atomically (writeTVar over True) >> wait u >> wait d)
+  where
+    local = flip NS.SockAddrInet $ NS.tupleToHostAddress (127, 0, 0, 1)
+    udp port = do
+        s <- NS.socket NS.AF_INET NS.Datagram NS.defaultProtocol
+        NS.bind s $ local port
+        return s
 
 -- | Relaying between a client and a server, answering the first Initial with
 --   a Retry of the token.

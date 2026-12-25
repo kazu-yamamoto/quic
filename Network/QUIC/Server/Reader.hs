@@ -508,7 +508,7 @@ dispatch
                 Nothing
                     | scRequireRetry -> sendRetry
                     | otherwise -> pushToAcceptFirst False
-                Just conn -> writeRecvQ (connRecvQ conn) $ mkReceivedPacket cpkt tim siz lvl
+                Just conn -> passPacket conn $ mkReceivedPacket cpkt tim siz lvl
         | otherwise = do
             mconn <- lookupConnectionDict dstTable dCID
             case mconn of
@@ -547,7 +547,7 @@ dispatch
                         -- the anti-amplification limit for an address that
                         -- had proved nothing.
                         Nothing -> unvalidated
-                Just conn -> writeRecvQ (connRecvQ conn) $ mkReceivedPacket cpkt tim siz lvl
+                Just conn -> passPacket conn $ mkReceivedPacket cpkt tim siz lvl
       where
         myVersions = scVersions
         -- An address no token has validated: a Retry if one is required,
@@ -732,13 +732,11 @@ dispatch
                         send' statelessReset
                         logAction $ "Stateless reset is sent to " <> bhow peersa
             Just conn -> do
-                alive <- getAlive conn
-                when alive $ do
-                    -- Whether the peer has moved is for the receiver to say,
-                    -- once the packet has decrypted: anyone who has seen the
-                    -- CID can send one from anywhere.
-                    let rpkt = mkReceivedPacket cpkt tim siz lvl
-                    writeRecvQ (connRecvQ conn) rpkt{rpPeerAddr = Just (mysock, peersa)}
+                -- Whether the peer has moved is for the receiver to say,
+                -- once the packet has decrypted: anyone who has seen the
+                -- CID can send one from anywhere.
+                let rpkt = mkReceivedPacket cpkt tim siz lvl
+                passPacket conn rpkt{rpPeerAddr = Just (mysock, peersa)}
 ----------------------------------------------------------------
 dispatch
     Dispatch{..}
@@ -759,7 +757,17 @@ dispatch
                 -- No new path from here: this packet has not decrypted, and
                 -- the peer may not migrate during the handshake anyway
                 -- (RFC 9000 Sec 9).
-                writeRecvQ (connRecvQ conn) $ mkReceivedPacket cpkt tim siz lvl
+                passPacket conn $ mkReceivedPacket cpkt tim siz lvl
+
+-- | Giving a packet to its connection.  For one that has ended, only its
+--   closer is told, which repeats the CONNECTION_CLOSE (RFC 9000 Sec
+--   10.2.1).
+passPacket :: Connection -> ReceivedPacket -> IO ()
+passPacket conn rpkt = do
+    alive <- getAlive conn
+    if alive
+        then writeRecvQ (connRecvQ conn) rpkt
+        else atomically $ writeTVar (connLateArrival conn) True
 
 recvServer :: RecvQ -> STM ReceivedPacket
 recvServer = readRecvQSTM

@@ -1,3 +1,4 @@
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Network.QUIC.Closer (closure, tellThenRaise) where
@@ -102,6 +103,9 @@ closure'' conn ldcc frame = do
     connected <- getSockConnected conn
     -- send
     let bufsiz = maximumUdpPayloadSize
+        lateArrival = do
+            readTVar (connLateArrival conn) >>= check
+            writeTVar (connLateArrival conn) False
     -- Both buffers are taken before anything that can throw, and one action
     -- frees them.  They used to be taken either side of 'encodeCC' and
     -- 'killReaders' with nothing to free them if those threw, and this runs
@@ -131,10 +135,13 @@ closure'' conn ldcc frame = do
                     Nothing ->
                         -- The server reads its datagrams from a queue, not from
                         -- a socket: the deadline is waited for beside it.
+                        -- Once the connection has ended, the dispatcher only
+                        -- tells that one has come.
                         ( \(Microseconds us) -> do
                             expired <- registerDelay $ toDelay (Microseconds us)
                             atomically $
                                 (True <$ connRecv conn)
+                                    `orElse` (True <$ lateArrival)
                                     `orElse` (False <$ (readTVar expired >>= check))
                         , return ()
                         )
@@ -182,7 +189,7 @@ closure'' conn ldcc frame = do
         -- It outlives the connection, for 3 PTO at most.
         writeIORef (connCloserOwnsSocket conn) True
         forkCloser <- readIORef $ connForkCloser conn
-        -- Three rounds of at most 1.5 PTO each, and a margin.
+        -- 3 PTO, and a margin.
         forkCloser
             (5 * pto)
             ( do
@@ -246,6 +253,11 @@ closeFrameFor lvl ConnectionCloseApp{}
         ConnectionClose ApplicationError 0 ""
 closeFrameFor _ frame = frame
 
+-- | Repeating CONNECTION_CLOSE for a peer that is still heard, at most once
+--   a PTO (RFC 9000 Sec 10.2.1), for 3 PTO.  Once the peer is silent for
+--   half a PTO, one that is to close its socket ends earlier, as Sec 10.2
+--   allows: a client, and a server told to stop.
+--
 -- The fourth argument receives a datagram within the given time,
 -- answering 'False' if none came.
 closer
@@ -255,19 +267,33 @@ closer
     -> (Microseconds -> IO Bool)
     -> IO ()
     -> IO ()
-closer _conn (Microseconds pto) send recvWithin hook = do
+closer conn (Microseconds pto) send recvWithin hook = do
     labelMe "QUIC closer"
-    loop (3 :: Int)
+    begun <- getTimeMicrosecond
+    let loop = do
+            send
+            getTimeMicrosecond >>= discard
+            listen
+        listen = do
+            Microseconds elapsed <- getElapsedTimeMicrosecond begun
+            let left = 3 * pto - elapsed
+            got <- receive $ min left (pto !>>. 1)
+            closing <- closingSocket
+            if
+                | got -> loop
+                | left <= 0 || closing -> hook
+                | otherwise -> listen
+    loop
   where
-    loop 0 = return ()
-    loop n = do
-        send
-        getTimeMicrosecond >>= skip (Microseconds pto)
-        got <- recvWithin $ Microseconds (pto !>>. 1)
-        if got then loop (n - 1) else hook
-    skip tmo@(Microseconds duration) base = do
-        got <- recvWithin tmo
-        when got $ do
-            Microseconds elapsed <- getElapsedTimeMicrosecond base
-            let duration' = duration - elapsed
-            when (duration' >= 5000) $ skip (Microseconds duration') base
+    -- What comes within a PTO of the last one is not answered.
+    discard sent = do
+        Microseconds elapsed <- getElapsedTimeMicrosecond sent
+        got <- receive $ pto - elapsed
+        when got $ discard sent
+    receive us
+        | us > 0 = recvWithin $ Microseconds us
+        | otherwise = return False
+    closingSocket
+        | isClient conn = return True
+        | otherwise =
+            atomically $ (True <$ waitServerStoppingSTM conn) `orElse` return False
