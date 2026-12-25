@@ -12,7 +12,13 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Short qualified as Short
 import Data.Int (Int64)
 import Network.Control (txfLimit)
-import Network.Socket (connect, getSocketName, withFdSocket)
+import Network.Socket (
+    SockAddr (..),
+    connect,
+    getSocketName,
+    tupleToHostAddress,
+    withFdSocket,
+ )
 import Network.TLS.Extra.Cipher (cipher13_AES_128_GCM_SHA256)
 import System.Timeout qualified as T
 import Test.Hspec
@@ -20,7 +26,7 @@ import Test.Hspec
 import Network.QUIC.Internal
 
 import Config
-import PacketSpec (makeConnections)
+import PacketSpec (makeConnections, makeConnectionsOf)
 
 spec :: Spec
 spec = do
@@ -137,6 +143,65 @@ spec = do
                     `shouldReturn` Just [0, 1]
                 wait v `shouldReturn` False
                 getPeerCID conn `shouldReturn` cid2
+
+    -- RFC 9000 Sec 9.5: no CID is used for two of the peer's addresses.
+    describe "peerCIDForProbed" $ do
+        let cid :: Int64 -> CID
+            cid i = toCID $ BS.replicate 8 $ fromIntegral i
+            info i =
+                newCIDInfo i (cid i) $
+                    StatelessResetToken $
+                        Short.toShort $
+                            BS.replicate 16 $
+                                fromIntegral i
+            addr port = SockAddrInet port $ tupleToHostAddress (127, 0, 0, 1)
+            setup spares = do
+                (_, conn) <- makeConnectionsOf serverConf Version1 (cid 9) (cid 0)
+                forM_ spares $ addPeerCID conn . info
+                return conn
+            retired conn = do
+                out <- T.timeout 1000000 $ atomically $ takeOutputSTM conn
+                case out of
+                    Just (OutControl RTT1Level [RetireConnectionID n]) -> return n
+                    _ -> fail "nothing retired"
+        it "keeps one CID for the path" $ do
+            conn <- setup [1, 2]
+            peerCIDForProbed conn (addr 1) `shouldReturn` Just (cid 1)
+            peerCIDForProbed conn (addr 1) `shouldReturn` Just (cid 1)
+            -- It is not taken for the path in use.
+            choosePeerCIDForPrivacy conn
+            getPeerCID conn `shouldReturn` cid 2
+        it "gives none if there is none to spare" $ do
+            conn <- setup []
+            peerCIDForProbed conn (addr 1) `shouldReturn` Nothing
+        it "gives the one in use if it is of zero length" $ do
+            (_, conn) <- makeConnections serverConf Version1
+            peerCIDForProbed conn (addr 1) `shouldReturn` Just (toCID "")
+        it "retires the CID of the path probed before" $ do
+            conn <- setup [1, 2]
+            _ <- peerCIDForProbed conn (addr 1)
+            peerCIDForProbed conn (addr 2) `shouldReturn` Just (cid 2)
+            retired conn `shouldReturn` 1
+        it "forgets a CID the peer has retired" $ do
+            conn <- setup [1]
+            _ <- peerCIDForProbed conn (addr 1)
+            addPeerCIDAndRetire conn (info 2) 2 `shouldReturn` Just [0, 1]
+            addPeerCIDAndRetire conn (info 3) 2 `shouldReturn` Just []
+            peerCIDForProbed conn (addr 1) `shouldReturn` Just (cid 3)
+        -- The peer is not seen to change its CID then: it did by the probe.
+        it "gives the path its CID once the peer moves there" $ do
+            conn <- setup [1, 2]
+            _ <- peerCIDForProbed conn (addr 1)
+            pathInfo <- newPathInfo $ addr 1
+            withAsync (validateMigration conn pathInfo False) $ \v -> do
+                _ <- atomically $ takeOutputSTM conn
+                out <- atomically $ takeOutputSTM conn
+                getPeerCID conn `shouldReturn` cid 1
+                case out of
+                    OutPathProbe _ _ [PathChallenge pdat] -> checkResponse conn pdat
+                    _ -> fail "no challenge"
+                wait v `shouldReturn` True
+                retired conn `shouldReturn` 0
 
     -- The PTO probe is for the path in use.  A PATH_CHALLENGE for another
     -- path took it, and the probe went to that path instead.

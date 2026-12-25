@@ -383,6 +383,9 @@ data Connection = Connection
     , flowTx            :: TVar TxFlow
     , flowRx            :: IORef RxFlow
     , migrationState    :: TVar MigrationState
+    , probedPath        :: TVar (Maybe (SockAddr, CIDInfo))
+    -- ^ The path the peer is probing without having moved to it, and the
+    -- CID of the peer's kept for it (RFC 9000 Sec 9.5)
     , sentRetirePriorTo :: IORef Bool
     , minIdleTimeout    :: IORef Microseconds
     , bytesTx           :: IORef Int64
@@ -526,6 +529,7 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     flowTx            <- newTVarIO (newTxFlow 0) -- limit is set in Handshake
     flowRx            <- newIORef (newRxFlow $ initialMaxData myParameters)
     migrationState    <- newTVarIO NonMigration
+    probedPath        <- newTVarIO Nothing
     sentRetirePriorTo <- newIORef False
     minIdleTimeout    <- newIORef (milliToMicro $ maxIdleTimeout myParameters)
     bytesTx           <- newIORef 0
