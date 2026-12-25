@@ -14,6 +14,8 @@
   [#343](https://github.com/kazu-yamamoto/quic/pull/343)
 * Acknowledge Initial and Handshake packets immediately
   [#344](https://github.com/kazu-yamamoto/quic/pull/344)
+* Merge control frames only where they fit in a packet
+  [#345](https://github.com/kazu-yamamoto/quic/pull/345)
 
 ## 0.4.1
 
