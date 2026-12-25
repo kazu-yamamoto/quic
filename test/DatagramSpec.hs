@@ -23,6 +23,25 @@ spec :: Spec
 spec = do
     sc0' <- runIO makeTestServerConfig
     let sc0 = sc0'
+    describe "control frames queued before a DATAGRAM" $
+        -- Merged with one nearly as large as a packet, they pushed its end
+        -- out of the packet.
+        it "are not merged with it where they do not fit together" $ do
+            let sc = sc0{scMaxDatagramFrameSize = 65535}
+                cc = testClientConfig{ccMaxDatagramFrameSize = 65535}
+            mvar <- newEmptyMVar
+            let server = S.run sc{scHooks = (scHooks sc){onServerReady = putMVar mvar ()}} $ \conn -> do
+                    waitEstablished conn
+                    forM_ [1 .. 10] $ \i -> do
+                        putOutput conn $ OutControl RTT1Level [NewToken $ BS.replicate 300 0x43]
+                        sendDatagram conn $ BS.replicate 1178 i
+                        threadDelay 10000
+                    threadDelay 1000000
+            E.bracket (forkIO server) killThread $ \_ -> do
+                takeMVar mvar
+                C.run cc $ \conn -> do
+                    r <- Timeout.timeout 5000000 $ replicateM 10 $ recvDatagram conn
+                    r `shouldBe` Just [BS.replicate 1178 i | i <- [1 .. 10]]
     describe "Datagram MUST requirements" $ do
         -- "An endpoint that receives a DATAGRAM frame when it has not indicated support via the transport parameter MUST terminate the connection with an error of type PROTOCOL_VIOLATION."
         it "Server MUST send PROTOCOL_VIOLATION on DATAGRAM not negotiated" $ do

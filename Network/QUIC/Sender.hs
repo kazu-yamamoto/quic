@@ -520,9 +520,9 @@ sendOutput conn (OutControl lvl frames) = do
     mout <- tryPeekOutput conn
     room <- subtract packetOverhead <$> getMaxPacketSize conn
     case mout of
-        -- Merged only where the DATAGRAMs fit in one packet.
+        -- Merged only where they all fit in one packet.
         Just (OutControl lvl' frames')
-            | lvl == lvl' && datagramBytes (frames ++ frames') <= room -> do
+            | lvl == lvl' && sum (map frameBound $ frames ++ frames') <= room -> do
                 construct conn lvl (frames ++ frames') False >>= sendPacket conn
                 void $ atomically $ takeOutputSTM conn
         _ -> construct conn lvl frames False >>= sendPacket conn
@@ -597,10 +597,6 @@ adjustForRetransmit conn (StreamResets resets) = go
     go (x : xs) = do
         rs <- go xs
         return (x : rs)
-
--- | What the DATAGRAM frames take, with an upper bound on their headers.
-datagramBytes :: [Frame] -> Int
-datagramBytes fs = sum [1 + 8 + BS.length dat | Datagram _ dat <- fs]
 
 limitationC :: Int
 limitationC = 1024
