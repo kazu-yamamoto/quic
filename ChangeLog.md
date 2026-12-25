@@ -10,6 +10,8 @@
   [#340](https://github.com/kazu-yamamoto/quic/pull/340)
 * Bound the stream data queued on a connection
   [#342](https://github.com/kazu-yamamoto/quic/pull/342)
+* Give the token its room in Initial packets
+  [#343](https://github.com/kazu-yamamoto/quic/pull/343)
 
 ## 0.4.1
 
