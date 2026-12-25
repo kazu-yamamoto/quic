@@ -21,6 +21,7 @@ import Network.TLS.Extra.Cipher (
     cipher13_AES_256_GCM_SHA384,
     cipher13_CHACHA20_POLY1305_SHA256,
  )
+import Network.TLS.QUIC (ExtensionID (..), ExtensionRaw (..))
 import System.Timeout qualified as Timeout
 import Test.Hspec
 
@@ -135,6 +136,16 @@ spec = do
         forM_ [900, 1300] $ \n ->
             it ("can handshake with a token of " ++ show n ++ ", not using it") $
                 testHandshake (bigHello `withToken` n) sc0 waitS FullHandshake
+        -- The client's window of four packets shut before the end of the
+        -- ClientHello, as the server acknowledged nothing until it had all.
+        forM_ [6, 20] $ \n ->
+            it ("can handshake with a ClientHello of " ++ show n ++ " packets or more") $ do
+                let long = ExtensionRaw (ExtensionID 0xffa5) $ BS.replicate (n * 1024) 0
+                    cc =
+                        testClientConfig
+                            { ccHooks = (ccHooks testClientConfig){onTLSExtensionCreated = (++ [long])}
+                            }
+                testHandshake cc sc0 waitS FullHandshake
         -- The server has not asked for the Retry, so its parameters do not
         -- agree with it.  Finding that takes the whole of the ClientHello.
         it "divides the ClientHello again for the token of a Retry" $

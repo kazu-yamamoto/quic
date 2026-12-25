@@ -343,6 +343,7 @@ processDecrypted conn mcidChanged rpkt mplain = do
                     | largest && any (not . isProbing) plainFrames ->
                         checkMigration conn rpkt sock peersa cidChanged
                 _ -> return ()
+            reached0 <- cryptoReached conn lvl
             mapM_ (processFrame conn lvl) plainFrames
             -- After the ACK that may make it possible.
             when (lvl == RTT1Level) $ updateWornKey conn
@@ -355,9 +356,16 @@ processDecrypted conn mcidChanged rpkt mplain = do
                     RTT1Level -> delayedAck conn
                     _ -> do
                         sup <- getSpeedingUp (connLDCC conn)
-                        when sup $ do
-                            qlogDebug conn $ Debug "ping for speedup"
-                            sendFrames conn lvl [Ping]
+                        reached <- cryptoReached conn lvl
+                        if sup
+                            then do
+                                qlogDebug conn $ Debug "ping for speedup"
+                                sendFrames conn lvl [Ping]
+                            else
+                                -- What reaches the handshaker is acknowledged
+                                -- by it.  See 'recvTLS'.
+                                when (isServer conn && reached == reached0) $
+                                    sendFrames conn lvl []
             return True
         Nothing -> do
             -- RFC 9001 Sec 6.6: "endpoints MUST count the number of received
@@ -988,6 +996,17 @@ processFrame conn lvl (Datagram hasLen dat) = do
         closeConnection conn ProtocolViolation "DATAGRAM size violation"
     writeDatagramQ (connRecvDatagramQ conn) dat
 processFrame conn _ _ = closeConnection conn ProtocolViolation "Frame is not allowed"
+
+-- | How far the CRYPTO stream of Initial or Handshake has been handed over
+--   in order.
+cryptoReached :: Connection -> EncryptionLevel -> IO Offset
+cryptoReached _ RTT0Level = return 0
+cryptoReached _ RTT1Level = return 0
+cryptoReached conn lvl = do
+    mstrm <- getCryptoStream conn lvl
+    case mstrm of
+        Nothing -> return 0
+        Just strm -> getRxStreamOffset strm 0
 
 -- Return value indicates duplication.
 putRxCrypto :: Connection -> EncryptionLevel -> RxStreamData -> IO Bool
