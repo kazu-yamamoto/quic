@@ -24,6 +24,8 @@
   [#348](https://github.com/kazu-yamamoto/quic/pull/348)
 * Match an Initial by the CID the client chose for the server
   [#349](https://github.com/kazu-yamamoto/quic/pull/349)
+* Answer a path probe on the path it came in on
+  [#350](https://github.com/kazu-yamamoto/quic/pull/350)
 
 ## 0.4.1
 
