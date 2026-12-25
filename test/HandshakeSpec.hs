@@ -9,6 +9,7 @@ import Control.Concurrent.STM hiding (retry)
 import Control.Exception qualified as E
 import Control.Monad
 import Data.ByteString qualified as BS
+import Data.ByteString.Internal qualified as BSI
 import Data.IORef
 import Data.Maybe (listToMaybe)
 import Network.Control (newRate)
@@ -31,6 +32,7 @@ import Network.QUIC.Internal hiding (RTT0)
 import Network.QUIC.Server as S
 
 import Config
+import PacketSpec (makeConnectionsOf)
 
 spec :: Spec
 spec = do
@@ -459,6 +461,22 @@ spec = do
                     retried `shouldReturn` False
                     putMVar done ()
                     wait h
+        -- The second went to the queue of the first, and was not answered.
+        it "tells clients of the same Source Connection ID apart [Transport 5.2]" $ do
+            let scid = toCID "same"
+                initial dcid = do
+                    (conn, _) <- makeConnectionsOf sc0 Version1 (toCID dcid) scid
+                    let hdr = Initial Version1 (toCID dcid) scid ""
+                        ppkt = PlainPacket hdr $ Plain (Flags 0) 0 [Ping] 0
+                    BSI.createAndTrim 1200 $ \buf ->
+                        fst <$> encodePlainPacket conn (SizedBuffer buf 1200) ppkt (Just 1200)
+            E.bracket (forkIO $ S.run sc0 $ \_ -> return ()) killThread $ \_ -> do
+                waitS
+                forM_ ["client-1", "client-2"] $ \dcid -> do
+                    bs <- initial dcid >>= sendRaw . (: [])
+                    -- Its own CID, and one the server has chosen.
+                    fmap (\(_, d, _) -> d) (decodeLongHeaderInvariants bs)
+                        `shouldBe` Just scid
         it "answers a version it does not know by the invariants alone [Transport 6.1]" $ do
             -- No QUIC bit, and a Destination Connection ID longer than v1's.
             -- The datagram too small to answer goes first, with a Source

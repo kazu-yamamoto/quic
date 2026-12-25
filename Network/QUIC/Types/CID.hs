@@ -9,7 +9,6 @@ module Network.QUIC.Types.CID (
     toCID,
     makeCID,
     unpackCID,
-    nonZeroLengthCID,
     StatelessResetToken (..),
     fromStatelessResetToken,
     makeGenStatelessReset,
@@ -24,9 +23,7 @@ module Network.QUIC.Types.CID (
 
 import Crypto.Hash
 import Crypto.KDF.HKDF
-import Data.ByteString.Char8 qualified as C8
 import Data.ByteString.Short qualified as Short
-import Network.Socket (SockAddr)
 
 import Network.QUIC.Imports
 
@@ -64,10 +61,6 @@ unpackCID :: CID -> (ShortByteString, Word8)
 unpackCID (CID sbs) = (sbs, len)
   where
     len = fromIntegral $ Short.length sbs
-
-nonZeroLengthCID :: CID -> SockAddr -> CID
-nonZeroLengthCID (CID "") sa = toCID $ C8.pack $ show sa
-nonZeroLengthCID x _ = x
 
 -- 16 bytes
 newtype StatelessResetToken = StatelessResetToken Bytes deriving (Eq, Ord)
