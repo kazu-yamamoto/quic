@@ -502,6 +502,52 @@ spec = do
                 waitS
                 C.run cc (\conn -> waitEstablished conn >> getVersion conn)
                     `shouldReturn` Version1
+        -- RFC 9368 Sec 4: what the peer says of the versions is checked.
+        let refusedBy terr info = do
+                let hook = \p -> p{versionInformation = Just info}
+                    cc =
+                        testClientConfig
+                            { ccHooks = (ccHooks testClientConfig){onTransportParametersCreated = hook}
+                            }
+                    refused (TransportErrorIsReceived e _) = e == terr
+                    refused _ = False
+                withAsync (S.run sc0 $ \_ -> threadDelay 2000000) $ \_ -> do
+                    waitS
+                    C.run cc (\_ -> threadDelay 1000000) `shouldThrow` refused
+            used = ccVersion testClientConfig
+            unused = if used == Version1 then Version2 else Version1
+        it "refuses a Chosen Version other than the one in use [RFC 9368 4]" $
+            refusedBy VersionNegotiationError $
+                VersionInfo unused [Version1, Version2]
+        it "refuses a Chosen Version not among the Available ones [RFC 9368 4]" $
+            refusedBy TransportParameterError $
+                VersionInfo used [unused]
+        it "refuses a Chosen Version of zero [RFC 9368 4]" $
+            refusedBy TransportParameterError $
+                VersionInfo Negotiation [Version1, Version2]
+        it "refuses no Version Information after a Version Negotiation [RFC 9368 4]" $ do
+            let cc = testClientConfig{ccVersion = Version2, ccVersions = [Version2, Version1]}
+                hidden p = p{versionInformation = Nothing}
+                sc =
+                    sc0
+                        { scVersions = [Version1]
+                        , scHooks = (scHooks sc0){onTransportParametersCreated = hidden}
+                        }
+                refused (TransportErrorIsSent VersionNegotiationError _) = True
+                refused _ = False
+            withAsync (S.run sc $ \_ -> threadDelay 2000000) $ \_ -> do
+                waitS
+                C.run cc (\_ -> threadDelay 1000000) `shouldThrow` refused
+        it "goes on without Version Information otherwise [RFC 9368 4]" $ do
+            let hidden p = p{versionInformation = Nothing}
+                sc = sc0{scHooks = (scHooks sc0){onTransportParametersCreated = hidden}}
+                cc =
+                    testClientConfig
+                        { ccHooks = (ccHooks testClientConfig){onTransportParametersCreated = hidden}
+                        }
+            withAsync (S.run sc $ \_ -> threadDelay 2000000) $ \_ -> do
+                waitS
+                C.run cc waitEstablished
         it "fails with no version in common" $ do
             let cc1 = testClientConfig{ccVersion = Version1, ccVersions = [Version1]}
                 cc2 = testClientConfig
