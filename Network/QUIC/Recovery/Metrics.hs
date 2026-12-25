@@ -7,6 +7,8 @@ module Network.QUIC.Recovery.Metrics (
     updateCC,
     metricsUpdated,
     setInitialCongestionWindow,
+    startPath,
+    resetForPath,
 ) where
 
 import Control.Concurrent.STM
@@ -20,13 +22,15 @@ import Network.QUIC.Recovery.Persistent
 import Network.QUIC.Recovery.Types
 import Network.QUIC.Types
 
-updateRTT :: LDCC -> EncryptionLevel -> Microseconds -> Microseconds -> IO ()
-updateRTT ldcc@LDCC{..} lvl latestRTT0 ackDelay0 = metricsUpdated ldcc $ do
+updateRTT
+    :: LDCC -> EncryptionLevel -> Int -> Microseconds -> Microseconds -> IO ()
+updateRTT ldcc@LDCC{..} lvl path latestRTT0 ackDelay0 = metricsUpdated ldcc $ do
     firstTime <- atomicModifyIORef' recoveryRTT update
     when firstTime $ do
         setPktNumPersistent ldcc
         qlogDebug ldcc $ Debug "RTT first sample"
   where
+    update rtt | path < rttPath rtt = (rtt, False)
     -- don't use latestRTT, use latestRTT0 instead
     --
     -- First time:
@@ -112,6 +116,39 @@ setInitialCongestionWindow ldcc@LDCC{..} pktSiz = metricsUpdated ldcc $
             cc
                 { congestionWindow = kInitialWindow pktSiz
                 }
+
+-- | The number of a path about to be used, larger than any before it.
+startPath :: LDCC -> IO Int
+startPath LDCC{..} = atomically $ do
+    cc <- readTVar recoveryCC
+    let path = newestPath cc + 1
+    writeTVar recoveryCC cc{newestPath = path, newestPathBytes = 0}
+    return path
+
+-- | RFC 9000 Sec 9.4: once a path is validated, the congestion controller
+--   and the RTT start afresh, with only what was sent on that path.
+--   'False' if they are of the path already.
+resetForPath :: LDCC -> Int -> Int -> IO Bool
+resetForPath ldcc@LDCC{..} pktSiz path = do
+    cc0 <- readTVarIO recoveryCC
+    let new = path > ccPath cc0 && path == newestPath cc0
+    when new $ do
+        metricsUpdated ldcc $ do
+            -- No persistent congestion before the first sample.
+            writeIORef pktNumPersistent maxBound
+            atomicModifyIORef'' recoveryRTT $ \rtt ->
+                initialRTT{maxAckDelay1RTT = maxAckDelay1RTT rtt, rttPath = path}
+            atomically $ modifyTVar' recoveryCC $ \cc ->
+                initialCC
+                    { congestionWindow = kInitialWindow pktSiz
+                    , bytesInFlight = newestPathBytes cc
+                    , numOfAckEliciting = numOfAckEliciting cc
+                    , ccPath = path
+                    , newestPath = path
+                    , newestPathBytes = newestPathBytes cc
+                    }
+        qlogContestionStateUpdated ldcc SlowStart
+    return new
 
 ----------------------------------------------------------------
 

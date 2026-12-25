@@ -62,6 +62,8 @@ data SentPacket = SentPacket
     , spPeerPacketNumbers :: PeerPacketNumbers
     , spAckEliciting :: Bool
     , spStreamResets :: StreamResets
+    , spPath :: Int
+    -- ^ The number of the path it was sent on, from 'startPath'
     }
     deriving (Eq, Show)
 
@@ -98,6 +100,7 @@ mkSentPacket mypn lvl ppkt ppns ackeli =
         , spPeerPacketNumbers = ppns
         , spAckEliciting = ackeli
         , spStreamResets = emptyStreamResets
+        , spPath = 0
         }
 
 fixSentPacket :: SentPacket -> Int -> Int -> SentPacket
@@ -145,6 +148,8 @@ data RTT = RTT
     , ptoCount :: Int
     -- ^ The number of times a PTO has been sent without receiving
     --  an ack.
+    , rttPath :: Int
+    -- ^ Packets sent on an earlier path give no sample.
     }
     deriving (Show)
 
@@ -161,6 +166,7 @@ initialRTT =
         , minRTT = Microseconds 0
         , maxAckDelay1RTT = Microseconds 0
         , ptoCount = 0
+        , rttPath = 0
         }
 
 ----------------------------------------------------------------
@@ -201,6 +207,11 @@ data CC = CC
     --   the congestion window during congestion avoidance.
     , numOfAckEliciting :: Int
     , ccMode :: CCMode
+    , ccPath :: Int
+    -- ^ Packets sent on an earlier path are not counted.
+    , newestPath :: Int
+    , newestPathBytes :: Int
+    -- ^ What of 'bytesInFlight' was sent on 'newestPath'
     }
     deriving (Show)
 
@@ -214,6 +225,9 @@ initialCC =
         , bytesAcked = 0
         , numOfAckEliciting = 0
         , ccMode = SlowStart
+        , ccPath = 0
+        , newestPath = 0
+        , newestPathBytes = 0
         }
 
 ----------------------------------------------------------------

@@ -9,6 +9,9 @@ module Network.QUIC.Recovery.Utils (
     antiDeadlockLevel,
     countAckEli,
     inFlightBytes,
+    isCounted,
+    addInFlight,
+    removeInFlight,
     inCongestionRecovery,
     delay,
 ) where
@@ -117,6 +120,33 @@ inFlightBytes sentPacket
     | otherwise = 0
   where
     PlainPacket _ plain = spPlainPacket sentPacket
+
+----------------------------------------------------------------
+
+-- | Whether the congestion controller is of the path the packet went on
+--   (RFC 9000 Sec 9.4), and not of a later one.
+isCounted :: CC -> SentPacket -> Bool
+isCounted cc sentPacket = spPath sentPacket >= ccPath cc
+
+addInFlight :: CC -> SentPacket -> CC
+addInFlight = moveInFlight 1
+
+removeInFlight :: CC -> SentPacket -> CC
+removeInFlight = moveInFlight (-1)
+
+-- | 'numOfAckEliciting' is of all the paths: the timer is to detect the
+--   loss of what went on an earlier one too.
+moveInFlight :: Int -> CC -> SentPacket -> CC
+moveInFlight sign cc sentPacket =
+    cc
+        { bytesInFlight = bytesInFlight cc + counted
+        , newestPathBytes = newestPathBytes cc + newest
+        , numOfAckEliciting = numOfAckEliciting cc + sign * countAckEli sentPacket
+        }
+  where
+    bytes = sign * inFlightBytes sentPacket
+    counted = if isCounted cc sentPacket then bytes else 0
+    newest = if spPath sentPacket == newestPath cc then bytes else 0
 
 ----------------------------------------------------------------
 

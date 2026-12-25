@@ -10,6 +10,7 @@ import Control.Monad (forM, forM_, void)
 import Data.ByteArray qualified as BA
 import Data.ByteString qualified as BS
 import Data.ByteString.Short qualified as Short
+import Data.IORef (modifyIORef', readIORef)
 import Data.Int (Int64)
 import Network.Control (txfLimit)
 import Network.Socket (
@@ -202,6 +203,47 @@ spec = do
                     _ -> fail "no challenge"
                 wait v `shouldReturn` True
                 retired conn `shouldReturn` 0
+
+    -- RFC 9000 Sec 9.4: the window and the RTT found on the old path say
+    -- nothing of the new one, unless only the port has changed.
+    describe "congestion control and the RTT" $ do
+        let slow = Microseconds 7000
+            movedTo peersa answer = do
+                (_, conn) <- makeConnections serverConf Version1
+                let ldcc = connLDCC conn
+                setMaxPacketSize conn 1200
+                atomically $ modifyTVar' (recoveryCC ldcc) $ \cc ->
+                    cc{congestionWindow = 1000000, ssthresh = 500000}
+                modifyIORef' (recoveryRTT ldcc) $ \rtt ->
+                    rtt{latestRTT = slow, smoothedRTT = slow, minRTT = slow}
+                old <- getPathInfo conn
+                pathInfo <- newPathInfo $ peersa $ peerSockAddr old
+                withAsync (validateMigration conn pathInfo False) $ \v -> do
+                    _ <- atomically $ takeOutputSTM conn
+                    out <- atomically $ takeOutputSTM conn
+                    case out of
+                        OutPathProbe _ _ [PathChallenge pdat]
+                            | answer -> checkResponse conn pdat
+                            | otherwise -> do
+                                abandonMigration conn `shouldReturn` True
+                                restorePathInfo conn old
+                        _ -> fail "no challenge"
+                    wait v `shouldReturn` answer
+                (,)
+                    <$> (congestionWindow <$> readTVarIO (recoveryCC ldcc))
+                    <*> (smoothedRTT <$> readIORef (recoveryRTT ldcc))
+            otherHost _ = SockAddrInet 4433 $ tupleToHostAddress (192, 0, 2, 1)
+            otherPort sa = case sa of
+                SockAddrInet _ h -> SockAddrInet 9 h
+                SockAddrInet6 _ f h i -> SockAddrInet6 9 f h i
+                _ -> sa
+        it "start afresh once a new address is validated" $
+            movedTo otherHost True
+                `shouldReturn` (kInitialWindow 1200, smoothedRTT initialRTT)
+        it "are kept if only the port has changed" $
+            movedTo otherPort True `shouldReturn` (1000000, slow)
+        it "are kept if the new address is not validated" $
+            movedTo otherHost False `shouldReturn` (1000000, slow)
 
     -- The PTO probe is for the path in use.  A PATH_CHALLENGE for another
     -- path took it, and the probe went to that path instead.

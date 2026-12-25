@@ -70,7 +70,7 @@ import Control.Concurrent.STM (
 import Control.Exception qualified as E
 import Control.Monad.STM qualified as STM
 import Foreign.Marshal.Alloc (free, mallocBytes)
-import Network.Socket (SockAddr, Socket, unsafeClose)
+import Network.Socket (SockAddr (..), Socket, unsafeClose)
 import System.ThreadManager qualified as T
 import System.Watchdog qualified as W
 
@@ -80,7 +80,7 @@ import Network.QUIC.Connection.Types
 import Network.QUIC.Connector
 import Network.QUIC.Imports
 import Network.QUIC.Parameters
-import Network.QUIC.Recovery (getPTO)
+import Network.QUIC.Recovery (getPTO, startPath)
 import Network.QUIC.Socket (udpGSO)
 import Network.QUIC.Stream (streamId, tableStreams)
 import Network.QUIC.Types
@@ -162,10 +162,22 @@ clearSocket Connection{..} =
 getPathInfo :: Connection -> IO PathInfo
 getPathInfo Connection{..} = currPathInfo <$> readIORef peerInfo
 
+-- | Moving to a path.  One where only the peer's port differs is not taken
+--   for another by congestion control (RFC 9000 Sec 9.4).  A client moving
+--   by itself cannot tell what else has changed.
 addPathInfo :: Connection -> PathInfo -> IO ()
-addPathInfo Connection{..} newpi = atomicModifyIORef'' peerInfo add
+addPathInfo conn@Connection{..} newpi = do
+    oldpi <- getPathInfo conn
+    number <-
+        if isServer conn && sameHost (peerSockAddr oldpi) (peerSockAddr newpi)
+            then readTVarIO $ pathNumber oldpi
+            else startPath connLDCC
+    atomically $ writeTVar (pathNumber newpi) number
+    atomicModifyIORef'' peerInfo $ \(PeerInfo old _) -> PeerInfo newpi $ Just old
   where
-    add (PeerInfo oldpi _) = PeerInfo newpi $ Just oldpi
+    sameHost (SockAddrInet _ a) (SockAddrInet _ b) = a == b
+    sameHost (SockAddrInet6 _ _ a _) (SockAddrInet6 _ _ b _) = a == b
+    sameHost _ _ = False
 
 -- | Going back to a path, forgetting the one in use.
 restorePathInfo :: Connection -> PathInfo -> IO ()

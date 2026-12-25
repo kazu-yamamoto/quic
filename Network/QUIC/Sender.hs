@@ -231,8 +231,9 @@ accountSent conn pathInfo bytes sentPackets = do
     now <- getTimeMicrosecond
     addTxBytes conn bytes
     addPathTxBytes pathInfo bytes
+    path <- readTVarIO $ pathNumber pathInfo
     forM_ sentPackets $ \sentPacket0 -> do
-        let sentPacket = sentPacket0{spTimeSent = now}
+        let sentPacket = sentPacket0{spTimeSent = now, spPath = path}
         qlogSent conn sentPacket now
         onPacketSent (connLDCC conn) sentPacket
     when (any spAckEliciting sentPackets) $ ackElicitingSent conn
@@ -319,9 +320,14 @@ sendPingPacket conn lvl = do
                     sendOrLose conn $ sendToPath conn pathInfo buf bytes
                     addTxBytes conn bytes
                     addPathTxBytes pathInfo bytes
+                    path <- readTVarIO $ pathNumber pathInfo
                     let sentPacket0 = fixSentPacket spkt bytes padlen
                         sentPacket =
-                            sentPacket0{spTimeSent = now, spStreamResets = resets}
+                            sentPacket0
+                                { spTimeSent = now
+                                , spStreamResets = resets
+                                , spPath = path
+                                }
                     qlogSent conn sentPacket now
                     onPacketSent ldcc sentPacket
 

@@ -12,8 +12,10 @@ module Network.QUIC.Recovery (
     onPacketReceived,
     onAckReceived,
     onPacketNumberSpaceDiscarded,
+    onPathValidated,
     -- Metrics
     setInitialCongestionWindow,
+    startPath,
     -- Misc
     getPreviousRTT1PPNs,
     setPreviousRTT1PPNs,
@@ -49,6 +51,7 @@ module Network.QUIC.Recovery (
     spPeerPacketNumbers,
     spAckEliciting,
     spStreamResets,
+    spPath,
     StreamResets (..),
     emptyStreamResets,
     mkSentPacket,
@@ -57,14 +60,19 @@ module Network.QUIC.Recovery (
     newLDCC,
     lostCandidates,
     recoveryCC,
+    recoveryRTT,
+    CC (..),
+    RTT (..),
+    initialRTT,
+    kInitialWindow,
     ptoPing,
     timerInfoQ,
     TimerInfoQ (..),
-    congestionRecoveryStartTime,
     SentPackets (..),
     qlogSent,
 ) where
 
+import Network.QUIC.Recovery.Constants
 import Network.QUIC.Recovery.Interface
 import Network.QUIC.Recovery.LossRecovery
 import Network.QUIC.Recovery.Metrics

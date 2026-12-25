@@ -7,6 +7,7 @@ import Control.Concurrent.Async (concurrently)
 import Control.Concurrent.STM
 import Control.Exception qualified as E
 import Data.ByteString.Short ()
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Maybe (isJust)
 import Data.Sequence qualified as Seq
 import Test.Hspec
@@ -106,6 +107,67 @@ spec = do
             lostWith [Ack (AckInfo 0 0 []) noDelay] `shouldReturn` (False, Nothing)
         it "is a congestion event if it was in flight" $
             fst <$> lostWith [Ping] `shouldReturn` True
+    -- RFC 9000 Sec 9.4: what was sent on the old path says nothing of the
+    -- new one, but its loss is still to be detected.
+    describe "a packet sent on the path before" $ do
+        let moved = do
+                cs <- newConnState Server
+                resent <- newIORef []
+                ldcc <-
+                    newLDCC cs (\_ -> return ()) $ \(PlainPacket _ plain) _ ->
+                        modifyIORef' resent (plainPacketNumber plain :)
+                setInitialCongestionWindow ldcc 1200
+                now <- getTimeMicrosecond
+                let send path pn =
+                        onPacketSent ldcc $
+                            (sp pn True now)
+                                { spEncryptionLevel = RTT1Level
+                                , spSentBytes = 1000
+                                , spPath = path
+                                , spPlainPacket =
+                                    PlainPacket (Short $ toCID "") (Plain (Flags 0) pn [Ping] 0)
+                                }
+                    ack largest range = onAckReceived ldcc RTT1Level (AckInfo largest range []) 0
+                    cc = readTVarIO $ recoveryCC ldcc
+                mapM_ (send 0) [0, 1]
+                new <- startPath ldcc
+                -- The old path is challenged after the move.
+                mapM_ (uncurry send) [(new, 2), (0, 3), (new, 4)]
+                bytesInFlight <$> cc `shouldReturn` 5000
+                onPathValidated ldcc new
+                atomically $ writeTVar (connectionState cs) Established
+                return (ldcc, cc, ack, readIORef resent)
+        it "is not in flight on the new one" $ do
+            (_, cc, _, _) <- moved
+            bytesInFlight <$> cc `shouldReturn` 2000
+            numOfAckEliciting <$> cc `shouldReturn` 5
+        it "opens no window and gives no RTT sample when acknowledged" $ do
+            (ldcc, cc, ack, _) <- moved
+            window <- congestionWindow <$> cc
+            ack 3 0
+            congestionWindow <$> cc `shouldReturn` window
+            bytesInFlight <$> cc `shouldReturn` 2000
+            latestRTT <$> readIORef (recoveryRTT ldcc) `shouldReturn` Microseconds 0
+            ack 4 0
+            congestionWindow <$> cc `shouldReturn` window + 1000
+            rtt <- latestRTT <$> readIORef (recoveryRTT ldcc)
+            rtt `shouldSatisfy` (> Microseconds 0)
+        -- Or its loss would go unnoticed when nothing else is sent.
+        it "keeps the PTO armed, and is probed for in 1-RTT" $ do
+            (ldcc, cc, ack, _) <- moved
+            ack 4 0
+            ack 2 0
+            bytesInFlight <$> cc `shouldReturn` 0
+            fmap snd <$> getPtoTimeAndSpace ldcc `shouldReturn` Just RTT1Level
+        it "is sent again when lost, and is no congestion event" $ do
+            (_, cc, ack, resent) <- moved
+            window <- congestionWindow <$> cc
+            ack 4 0
+            resent `shouldReturn` [1, 0]
+            congestionRecoveryStartTime <$> cc `shouldReturn` Nothing
+            congestionWindow <$> cc `shouldReturn` window + 1000
+            bytesInFlight <$> cc `shouldReturn` 1000
+            numOfAckEliciting <$> cc `shouldReturn` 2
     describe "persistent congestion" $ do
         it "does not find a pair" $ do
             findDuration (Seq.fromList [sp0]) 0 `shouldBe` Nothing

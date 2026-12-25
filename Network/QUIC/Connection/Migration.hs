@@ -50,7 +50,6 @@ import Network.QUIC.Parameters
 import Network.QUIC.Qlog
 import Network.QUIC.Recovery
 import Network.QUIC.Recovery.Persistent (calcPTO)
-import Network.QUIC.Recovery.Types (initialRTT)
 import Network.QUIC.Types
 
 ----------------------------------------------------------------
@@ -450,7 +449,7 @@ validatePath' conn pathInfo Nothing = do
     pdat <- newPathData
     setChallenges conn pathInfo pdat
     putOutput conn $ challengeOutput conn pathInfo [PathChallenge pdat]
-    ok <- waitResponse conn pathInfo
+    ok <- waitValidated conn pathInfo
     -- RFC 9000 Sec 8.2.1: a challenge short of the full size says nothing
     -- of the path's MTU, so a second one follows, now free to be of it.
     short <- atomically $ swapTVar (pathProbedShort pathInfo) False
@@ -481,7 +480,7 @@ validatePath' conn pathInfo (Just cidInfo) = do
                 return []
     let frames = extra ++ [PathChallenge pdat, RetireConnectionID retiredSeqNum]
     putOutput conn $ challengeOutput conn pathInfo frames
-    waitResponse conn pathInfo
+    waitValidated conn pathInfo
 
 -- | A server's part in a client's move to the path given, whether the
 --   path is validated.  Both paths are challenged (RFC 9000 Sec 9.3.3).  If
@@ -575,6 +574,14 @@ claimMigration Connection{..} = atomically $ do
             writeTVar migrationState MigrationStarted
             return True
         _ -> return False
+
+-- | 'waitResponse', starting congestion control afresh for a new path as
+--   soon as it is validated.
+waitValidated :: Connection -> PathInfo -> IO Bool
+waitValidated conn pathInfo = do
+    ok <- waitResponse conn pathInfo
+    when ok $ readTVarIO (pathNumber pathInfo) >>= onPathValidated (connLDCC conn)
+    return ok
 
 -- | Waiting for the PATH_RESPONSE, for three times the larger of the PTO
 --   and the PTO of a new path (RFC 9000 Sec 8.2.4).  It used to wait for
