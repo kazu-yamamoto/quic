@@ -27,6 +27,7 @@ import Network.QUIC.Exception
 import Network.QUIC.Imports
 import Network.QUIC.Logger (bhow)
 import Network.QUIC.Packet
+import Network.QUIC.Parameters
 import Network.QUIC.Qlog
 import Network.QUIC.Recovery
 import Network.QUIC.Sender.Stream
@@ -394,9 +395,11 @@ mkPlainPacket conn lvl frames0 ppns = do
     let ackEli
             | null frames0 = False
             | otherwise = True
-        frames = case fromPeerPacketNumbers ppns of
-            [] -> frames0
-            l : ls -> mkAck l ls : frames0
+    frames <- case fromPeerPacketNumbers ppns of
+        [] -> return frames0
+        l : ls -> do
+            heldBack <- getAckDelay (connLDCC conn) lvl l
+            return $ mkAck l ls heldBack : frames0
     header <- mkHeader conn lvl
     mypn <- nextPacketNumber conn
     let convert = onPlainCreated $ connHooks conn
@@ -404,7 +407,8 @@ mkPlainPacket conn lvl frames0 ppns = do
         ppkt = PlainPacket header plain
     return [mkSentPacket mypn lvl ppkt ppns ackEli]
   where
-    mkAck l ls = Ack (capAckInfo maxAckFrameSize $ toAckInfo l ls) noDelay
+    mkAck l ls = Ack (capAckInfo maxAckFrameSize $ toAckInfo l ls) . toAckDelay e
+    e = fromIntegral $ ackDelayExponent $ getMyParameters conn
 
 -- | What an ACK frame may take.  A 1200-octet 1-RTT packet holding the
 --   largest STREAM frame built here (1059) has about 100 octets left

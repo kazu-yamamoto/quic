@@ -10,6 +10,7 @@ module Network.QUIC.Recovery.PeerPacketNumbers (
     getPreviousRTT1PPNs,
     nullPeerPacketNumbers,
     fromPeerPacketNumbers,
+    getAckDelay,
 ) where
 
 import Network.QUIC.Types.Int64Set qualified as IntSet
@@ -58,6 +59,15 @@ setPreviousRTT1PPNs LDCC{..} ppns = writeIORef previousRTT1PPNs ppns
 {-# INLINE getPreviousRTT1PPNs #-}
 getPreviousRTT1PPNs :: LDCC -> IO PeerPacketNumbers
 getPreviousRTT1PPNs LDCC{..} = readIORef previousRTT1PPNs
+
+-- | For how long the ACK of the largest packet number given has been held
+--   back (RFC 9000 Sec 13.2.5).  Nothing is held back but in 1-RTT.
+getAckDelay :: LDCC -> EncryptionLevel -> PacketNumber -> IO Microseconds
+getAckDelay LDCC{..} lvl largest = do
+    (pn, tim) <- readIORef largestRTT1Received
+    if lvl == RTT1Level && pn == largest
+        then max 0 <$> getElapsedTimeMicrosecond tim
+        else return 0
 
 ----------------------------------------------------------------
 

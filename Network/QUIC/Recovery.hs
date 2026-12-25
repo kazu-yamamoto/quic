@@ -27,6 +27,7 @@ module Network.QUIC.Recovery (
     -- PeerPacketNumbers
     getPeerPacketNumbers,
     fromPeerPacketNumbers,
+    getAckDelay,
     nullPeerPacketNumbers,
     -- Persistent
     backOff,
@@ -59,6 +60,7 @@ module Network.QUIC.Recovery (
     LDCC,
     newLDCC,
     lostCandidates,
+    getSentPackets,
     recoveryCC,
     recoveryRTT,
     CC (..),

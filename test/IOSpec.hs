@@ -23,6 +23,7 @@ import Control.Monad
 import Data.Bits (shiftR)
 import Data.ByteString qualified as BS
 import Data.ByteString.Short qualified as Short
+import Data.Foldable (toList)
 import Data.IORef
 import Data.Maybe (isNothing)
 import Data.Sequence qualified as Seq
@@ -736,6 +737,31 @@ spec = do
             withPipe (DropClientPacket []) $ testResetOvertakes cc sc waitS
         it "accepts a stream the peer is only blocked on" $ do
             withPipe (DropClientPacket []) $ testDataBlockedOpens cc sc waitS
+    -- RFC 9000 Sec 13.2.5: the peer takes the delay off its RTT sample.
+    it "reports for how long an ACK was held back" $ do
+        sconn <- newEmptyMVar
+        let server conn = putMVar sconn conn >> forever (acceptStream conn)
+            delaysOf conn = do
+                SentPackets pkts <- getSentPackets (connLDCC conn) RTT1Level
+                return
+                    [ ackDelayMicro 3 d
+                    | spkt <- toList pkts
+                    , let PlainPacket _ plain = spPlainPacket spkt
+                    , Ack _ d <- plainFrames plain
+                    ]
+        withPipe (DropServerPacket []) $
+            withAsync (run sc server) $ \_ -> do
+                waitS
+                C.run cc $ \conn -> do
+                    waitEstablished conn
+                    strm <- stream conn
+                    threadDelay 200000
+                    -- One packet alone is acknowledged after 20 ms.
+                    sendStream strm "x"
+                    threadDelay 100000
+                    delays <- takeMVar sconn >>= delaysOf
+                    last delays
+                        `shouldSatisfy` (\d -> Microseconds 15000 <= d && d < Microseconds 100000)
     -- A peer may close as soon as it has the FIN, before the sender has
     -- marked it as sent: 'shutdownStream' took it for unsent then.
     describe "waiting for the FIN to go out" $ do
