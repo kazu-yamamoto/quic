@@ -109,6 +109,18 @@ spec = do
             fst <$> lostWith [Ping] `shouldReturn` True
     -- RFC 9000 Sec 9.4: what was sent on the old path says nothing of the
     -- new one, but its loss is still to be detected.
+    describe "an RTT sample" $
+        it "is the time measured, however short [Recovery 5.1]" $ do
+            cs <- newConnState Client
+            ldcc <- newLDCC cs (\_ -> return ()) (\_ _ -> return ())
+            now <- getTimeMicrosecond
+            onPacketSent ldcc (sp 0 True now){spEncryptionLevel = RTT1Level}
+            onAckReceived ldcc RTT1Level (AckInfo 0 0 []) 0
+            elapsed <- getElapsedTimeMicrosecond now
+            rtt <- readIORef $ recoveryRTT ldcc
+            latestRTT rtt `shouldSatisfy` (\r -> r > 0 && r <= max 1 elapsed)
+            (smoothedRTT rtt, minRTT rtt) `shouldBe` (latestRTT rtt, latestRTT rtt)
+
     describe "a packet sent on the path before" $ do
         let moved = do
                 cs <- newConnState Server
