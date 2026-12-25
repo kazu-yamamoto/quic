@@ -19,6 +19,7 @@ import Network.QUIC.Qlog
 import Network.QUIC.Recovery.Detect
 import Network.QUIC.Recovery.Metrics
 import Network.QUIC.Recovery.Misc
+import Network.QUIC.Recovery.Pacing
 import Network.QUIC.Recovery.PeerPacketNumbers
 import Network.QUIC.Recovery.Release
 import Network.QUIC.Recovery.Timer
@@ -47,10 +48,12 @@ onPacketSent ldcc@LDCC{..} sentPacket = do
         setLossDetectionTimer ldcc
 
 onPacketSentCC :: LDCC -> SentPacket -> IO ()
-onPacketSentCC ldcc@LDCC{..} sentPacket = metricsUpdated ldcc $
-    atomically $
-        modifyTVar' recoveryCC $ \cc ->
-            addInFlight cc sentPacket
+onPacketSentCC ldcc@LDCC{..} sentPacket = do
+    pacingSent ldcc $ inFlightBytes sentPacket
+    metricsUpdated ldcc $
+        atomically $
+            modifyTVar' recoveryCC $ \cc ->
+                addInFlight cc sentPacket
 
 ----------------------------------------------------------------
 

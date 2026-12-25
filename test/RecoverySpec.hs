@@ -6,7 +6,7 @@ import Control.Concurrent (getNumCapabilities, setNumCapabilities)
 import Control.Concurrent.Async (concurrently)
 import Control.Concurrent.STM
 import Control.Exception qualified as E
-import Control.Monad (forM_)
+import Control.Monad (forM_, void)
 import Data.ByteString.Short ()
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Maybe (isJust)
@@ -148,6 +148,60 @@ spec = do
             acked 2 `shouldReturn` 1200
         it "does not grow if less than half of it is in flight [Recovery 7.8]" $
             acked 1 `shouldReturn` 0
+
+    describe "pacing [Recovery 7.7]" $ do
+        let siz = 1000
+            -- A window of 100 packets and an RTT of 100 ms: 1250 octets a ms.
+            paced window = do
+                cs <- newConnState Client
+                ldcc <- newLDCC cs (\_ -> return ()) (\_ _ -> return ())
+                atomically $ modifyTVar' (recoveryCC ldcc) $ \cc ->
+                    cc{congestionWindow = window}
+                modifyIORef' (recoveryRTT ldcc) $ \rtt ->
+                    rtt{latestRTT = 100000, smoothedRTT = 100000}
+                now <- getTimeMicrosecond
+                pacingRoom ldcc siz now
+                    `shouldReturn` max 10000 (if window <= 10000 then maxBound else 0)
+                return (ldcc, now)
+            sent ldcc n =
+                forM_ [1 .. n :: Int] $ \_ ->
+                    onPacketSent ldcc $
+                        (sp 0 True timeMicrosecond0)
+                            { spEncryptionLevel = RTT1Level
+                            , spSentBytes = siz
+                            , spPlainPacket =
+                                PlainPacket (Short $ toCID "") (Plain (Flags 0) 0 [Ping] 0)
+                            }
+        it "lets 10 packets go at once, and then asks to wait" $ do
+            (ldcc, now) <- paced 100000
+            sent ldcc 9
+            pacingDelay ldcc siz now `shouldReturn` Nothing
+            sent ldcc 1
+            pacingDelay ldcc siz now `shouldReturn` Just 801
+            pacingDelay ldcc siz (now `addMicroseconds` 801) `shouldReturn` Nothing
+        it "saves no more than that while idle" $ do
+            (ldcc, now) <- paced 100000
+            sent ldcc 10
+            pacingRoom ldcc siz (now `addMicroseconds` 500000) `shouldReturn` 10000
+        -- Timers are 18 ms apart on Windows.
+        it "counts all of a wait, however late its timer" $ do
+            (ldcc, now) <- paced 100000
+            sent ldcc 10
+            let later = now `addMicroseconds` 20000
+            pacingWaited ldcc siz later
+            pacingRoom ldcc siz later `shouldReturn` 25000
+        it "lets 2 ms go at once if that is more" $ do
+            (ldcc, now) <- paced 100000
+            atomically $ modifyTVar' (recoveryCC ldcc) $ \cc -> cc{congestionWindow = 1000000}
+            pacingRoom ldcc siz (now `addMicroseconds` 500000) `shouldReturn` 25000
+        it "leaves alone a window no larger than 10 packets" $
+            void $
+                paced 10000
+        it "waits for an RTT sample" $ do
+            (ldcc, now) <- paced 100000
+            sent ldcc 20
+            modifyIORef' (recoveryRTT ldcc) $ \rtt -> rtt{latestRTT = 0}
+            pacingDelay ldcc siz now `shouldReturn` Nothing
 
     describe "a packet sent on the path before" $ do
         let moved = do
