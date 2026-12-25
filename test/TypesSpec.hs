@@ -101,6 +101,9 @@ spec = do
             d <- ackDelayOf [0x40, 0x7d] -- 125
             ackDelayMicro 3 d `shouldBe` Microseconds 1000
             ackDelayMicro 0 d `shouldBe` Microseconds 125
+        it "gives the field back by the same exponent" $
+            ackDelayMicro 3 (toAckDelay 3 $ Microseconds 20001)
+                `shouldBe` Microseconds 20000
         it "saturates instead of overflowing" $ do
             d <- ackDelayOf $ replicate 8 0xff -- 2 ^ 62 - 1
             ackDelayMicro 20 d `shouldBe` Microseconds maxBound
@@ -111,7 +114,8 @@ spec = do
         it "drops the oldest ranges of one that does not" $ do
             let pns = [0, 2 .. 1000] -- 501 ranges
                 ai@(AckInfo lpn _ _) = capAckInfo 64 $ toAckInfo 1000 [998, 996 .. 0]
-            bs <- encodeFrames [Ack ai noDelay]
+            -- Two seconds, which take four octets.
+            bs <- encodeFrames [Ack ai $ toAckDelay 3 $ Microseconds 2000000]
             BS.length bs `shouldSatisfy` (<= 64)
             BS.length bs `shouldSatisfy` (> 60)
             lpn `shouldBe` 1000

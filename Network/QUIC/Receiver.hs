@@ -327,7 +327,7 @@ processDecrypted conn mcidChanged rpkt mplain = do
                 closeConnection conn FrameEncodingError "Unknown or truncated frame"
             enforcePathAndCIDFrameLimit conn plainFrames
             -- For Ping, record PPN first, then send an ACK.
-            onPacketReceived (connLDCC conn) lvl plainPacketNumber
+            onPacketReceived (connLDCC conn) lvl plainPacketNumber tim
             largest <- (plainPacketNumber >) <$> getPeerPacketNumber conn lvl
             setPeerPacketNumber conn lvl plainPacketNumber
             qlogReceived conn (PlainPacket hdr plain) tim

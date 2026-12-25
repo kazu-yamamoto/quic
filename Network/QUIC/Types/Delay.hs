@@ -5,6 +5,7 @@ module Network.QUIC.Types.Delay (
     Delay,
     noDelay,
     ackDelayMicro,
+    toAckDelay,
     encodeDelay,
     decodeDelay,
 ) where
@@ -27,6 +28,10 @@ ackDelayMicro :: Int -> Delay -> Microseconds
 ackDelayMicro e (Delay d)
     | d > maxBound `shiftR` e = Microseconds maxBound
     | otherwise = Microseconds $ d `shiftL` e
+
+-- | The ACK Delay field from microseconds and our own exponent.
+toAckDelay :: Int -> Microseconds -> Delay
+toAckDelay e (Microseconds us) = Delay $ us `shiftR` e
 
 encodeDelay :: WriteBuffer -> Delay -> IO ()
 encodeDelay wbuf (Delay d) = encodeInt' wbuf $ fromIntegral d

@@ -10,6 +10,7 @@ module Network.QUIC.Recovery.Misc (
     getPacketNumberSpaceDiscarded,
     getAndSetPacketNumberSpaceDiscarded,
     setMaxAckDaley,
+    getSentPackets,
 ) where
 
 import Data.IORef
@@ -50,6 +51,12 @@ getPacketNumberSpaceDiscarded LDCC{..} lvl =
 getAndSetPacketNumberSpaceDiscarded :: LDCC -> EncryptionLevel -> IO Bool
 getAndSetPacketNumberSpaceDiscarded LDCC{..} lvl =
     atomicModifyIORef' (spaceDiscarded ! lvl) (True,)
+
+----------------------------------------------------------------
+
+-- | What was sent at the level and is neither acknowledged nor lost.
+getSentPackets :: LDCC -> EncryptionLevel -> IO SentPackets
+getSentPackets LDCC{..} lvl = readIORef $ sentPackets ! lvl
 
 ----------------------------------------------------------------
 

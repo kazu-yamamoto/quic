@@ -55,10 +55,15 @@ onPacketSentCC ldcc@LDCC{..} sentPacket = metricsUpdated ldcc $
 
 ----------------------------------------------------------------
 
-onPacketReceived :: LDCC -> EncryptionLevel -> PacketNumber -> IO ()
-onPacketReceived ldcc lvl pn = do
+onPacketReceived
+    :: LDCC -> EncryptionLevel -> PacketNumber -> TimeMicrosecond -> IO ()
+onPacketReceived ldcc@LDCC{..} lvl pn tim = do
     discarded <- getPacketNumberSpaceDiscarded ldcc lvl
-    unless discarded $ addPeerPacketNumbers ldcc lvl pn
+    unless discarded $ do
+        when (lvl == RTT1Level) $
+            atomicModifyIORef'' largestRTT1Received $ \old ->
+                if pn > fst old then (pn, tim) else old
+        addPeerPacketNumbers ldcc lvl pn
 
 ----------------------------------------------------------------
 

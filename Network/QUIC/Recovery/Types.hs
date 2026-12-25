@@ -330,6 +330,8 @@ data LDCC = LDCC
     , pktNumPersistent :: IORef PacketNumber
     , peerPacketNumbers :: Array EncryptionLevel (IORef PeerPacketNumbers)
     , previousRTT1PPNs :: IORef PeerPacketNumbers -- for RTT1
+    , largestRTT1Received :: IORef (PacketNumber, TimeMicrosecond)
+    -- ^ The largest 1-RTT packet number received, and when it was
     -- Pending timer value
     , timerInfoQ :: TVar TimerInfoQ
     , -- Taken while the timer is decided on and set, which the sender,
@@ -369,6 +371,7 @@ newLDCC cs qLog put =
         <*> newIORef maxBound
         <*> makePPN
         <*> newIORef emptyPeerPacketNumbers
+        <*> newIORef (-1, timeMicrosecond0)
         <*> newTVarIO Empty
         <*> newMVar ()
 
