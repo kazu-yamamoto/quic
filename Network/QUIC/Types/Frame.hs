@@ -8,7 +8,6 @@ import Data.ByteString qualified as BS
 
 import Network.QMux.Types.Frame
 import Network.QUIC.Types.Constants
-import Network.QUIC.Types.Error
 
 ----------------------------------------------------------------
 

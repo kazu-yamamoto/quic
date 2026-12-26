@@ -385,8 +385,6 @@ data Connection = Connection
     , connLateArrival :: TVar Bool
     -- ^ Whether a datagram has come since the server's connection ended,
     -- for the closer to answer.  Its 'connRecvQ' is closed by then
-    , connFinSending :: TVar Bool
-    -- ^ Whether the sender is sending a FIN it has not marked as sent yet
     , connServerStopping :: TVar (STM ())
     -- ^ Returning once the server is told to stop; never for a client
     , connAuthFailures  :: IORef Int64
@@ -504,7 +502,6 @@ newConnection rl myParameters origVersionInfo myAuthCIDs peerAuthCIDs connDebugL
     connCloserOwnsSocket <- newIORef False
     connForkCloser    <- newIORef $ \_ body final -> void $ forkIO $ body `E.finally` final
     connLateArrival   <- newTVarIO False
-    connFinSending    <- newTVarIO False
     connServerStopping <- newTVarIO retry
     connAuthFailures  <- newIORef 0
     connKeyPackets    <- newIORef 0

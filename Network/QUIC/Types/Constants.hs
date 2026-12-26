@@ -84,11 +84,3 @@ recvRetryDelay = 1000
 -- window of 0-RTT is about a dozen.
 maxPendingPackets :: Int
 maxPendingPackets = 32
-
--- | How many octets of stream data a connection queues before 'sendStream'
---   waits for the sender to take some.
---
--- The peer's flow control windows do not bound it: they are as large as the
--- peer likes, and it can open them wide and then acknowledge nothing.
-maxSendStreamQBytes :: Int
-maxSendStreamQBytes = 1048576

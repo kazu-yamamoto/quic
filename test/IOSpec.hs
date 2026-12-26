@@ -777,11 +777,11 @@ spec = do
             closed _ = False
         it "waits for the mark if the connection ends while it is being sent" $ do
             (conn, strm) <- endedConn
-            atomically $ writeTVar (connFinSending conn) True
+            atomically $ writeTVar (sessionFinSending $ toSession conn) True
             withAsync (waitFinTx strm) $ \a -> do
                 Timeout.timeout 50000 (wait a) `shouldReturn` Nothing
                 syncFinTx strm
-                atomically $ writeTVar (connFinSending conn) False
+                atomically $ writeTVar (sessionFinSending $ toSession conn) False
                 Timeout.timeout 1000000 (wait a) `shouldReturn` Just ()
         it "throws if the connection ends before it is sent" $ do
             (_, strm) <- endedConn

@@ -755,7 +755,7 @@ sendStreams conn = do
                         | ready = RTT1Level
                         | otherwise = RTT0Level
                 spkts <- streamPackets conn lvl sf
-                sendingFins conn (sfFinished sf) $ sendBuilt conn maxSiz mx spkts
+                void $ sendingFins conn (sfFinished sf) $ True <$ sendBuilt conn maxSiz mx spkts
 
 -- | Sending up to the given number of full packets of stream data at
 --   once with GSO, to the path that number was found for.  Ack-eliciting
@@ -764,7 +764,7 @@ sendStreams conn = do
 sendStreamsGSO :: Connection -> GSO -> PathInfo -> Int -> Int -> IO ()
 sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) pathInfo maxSiz k = do
     (spkts, finished, bytes, rest) <- fill 0 id [] 0
-    sendingFins conn finished $ sendFilled spkts bytes rest
+    void $ sendingFins conn finished $ True <$ sendFilled spkts bytes rest
   where
     sendFilled spkts bytes rest = do
         unless (null spkts) $ do
@@ -813,14 +813,6 @@ sendStreamsGSO conn (GSO gso (SizedBuffer buf0 _)) pathInfo maxSiz k = do
         stop = return (build [], fins, off, [])
 
 ----------------------------------------------------------------
-
--- | Sending what carries the FINs of the streams, then marking them as sent.
-sendingFins :: Connection -> [Stream] -> IO () -> IO ()
-sendingFins _ [] send = send
-sendingFins conn finished send =
-    (going True >> send >> mapM_ syncFinTx finished) `E.finally` going False
-  where
-    going = atomically . writeTVar (connFinSending conn)
 
 -- | The packets of the STREAM frames taken, each knowing the streams it
 --   carries data of, so that none is sent again once they are reset.
