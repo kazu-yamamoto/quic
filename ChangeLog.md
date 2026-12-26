@@ -52,6 +52,8 @@
   [#363](https://github.com/kazu-yamamoto/quic/pull/363)
 * Need network 4.0.1 on Windows
   [#364](https://github.com/kazu-yamamoto/quic/pull/364)
+* Match on the role before taking a field of RoleInfo
+  [#365](https://github.com/kazu-yamamoto/quic/pull/365)
 
 ## 0.4.1
 
