@@ -40,6 +40,8 @@
   [#356](https://github.com/kazu-yamamoto/quic/pull/356)
 * Let the congestion window grow only if it is made use of
   [#357](https://github.com/kazu-yamamoto/quic/pull/357)
+* Pace the packets sent
+  [#358](https://github.com/kazu-yamamoto/quic/pull/358)
 
 ## 0.4.1
 
