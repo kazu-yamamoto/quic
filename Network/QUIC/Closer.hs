@@ -147,10 +147,7 @@ closure'' conn ldcc frame = do
                         )
                     Just recvbuf ->
                         -- The deadline is waited for beside the receive rather
-                        -- than thrown at it: an asynchronous exception does not
-                        -- reach a thread blocked in a socket call on Windows.
-                        -- Nothing is abandoned, so nothing has to be closed to
-                        -- end it either.
+                        -- than thrown at it.
                         let recv' (Microseconds us) = do
                                 expired <- registerDelay $ toDelay (Microseconds us)
                                 let giveUp = check =<< readTVar expired

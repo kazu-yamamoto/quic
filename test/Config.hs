@@ -444,10 +444,8 @@ withPipeWith stray scenario body = do
                 atomicModifyIORef' back $ \bss -> (bss ++ [bs], ())
             _ -> return ()
         return (stop, tid0, tid1, tid2)
-    -- Telling these threads to stop rather than killing them: a thread
-    -- blocked in a socket call on Windows is not reachable by 'killThread',
-    -- and the brackets close the sockets straight after.  The kill stays
-    -- for a thread which is somewhere else.
+    -- Told to stop where they receive; the kill is for a thread which is
+    -- somewhere else.
     stopRelay (stop, tid0, tid1, tid2) = do
         atomically $ writeTVar stop True
         killThread tid0

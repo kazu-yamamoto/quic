@@ -88,9 +88,7 @@ data Dispatch = Dispatch
     , connectionThreads :: T.ThreadManager
     , dispatcherThreads :: T.ThreadManager
     -- ^ The threads reading the listening sockets.  They are waited for
-    -- rather than killed: 'stopServerNow' is what ends them, and a thread
-    -- blocked in a socket call is not reachable by an exception on Windows
-    -- anyway.
+    -- rather than killed: 'stopServerNow' is what ends them.
     , stopServerNow :: IO ()
     -- ^ Stopping this server: what the shutdown handler is handed, and
     -- what a connection's 'stop' reaches it by.  With 'scShutdownGrace',
@@ -403,9 +401,7 @@ dispatcher d conf stvar forkConnection mysock = do
   where
     -- The receive and the stop variable are waited for at once, so stopping
     -- the dispatcher needs nothing put into the socket and nothing thrown
-    -- into this thread: 'recvFromWith' gives up on the receive itself.  It
-    -- used to be woken with an empty datagram to its own address, which was
-    -- the only way that held on Windows.
+    -- into this thread: 'recvFromWith' gives up on the receive itself.
     loop gro = do
         er <- safeRecv $ recvDatagramsWith gro mysock stopped
         case er of
