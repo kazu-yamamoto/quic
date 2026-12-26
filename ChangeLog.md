@@ -48,6 +48,8 @@
   [#360](https://github.com/kazu-yamamoto/quic/pull/360)
 * Follow a peer to a third address during a validation
   [#362](https://github.com/kazu-yamamoto/quic/pull/362)
+* Ignore coalesced packets for another connection ID
+  [#363](https://github.com/kazu-yamamoto/quic/pull/363)
 
 ## 0.4.1
 
