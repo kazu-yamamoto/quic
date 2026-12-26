@@ -36,6 +36,8 @@
   [#354](https://github.com/kazu-yamamoto/quic/pull/354)
 * Pick free ports for the tests
   [#355](https://github.com/kazu-yamamoto/quic/pull/355)
+* Take RTT samples as they are measured
+  [#356](https://github.com/kazu-yamamoto/quic/pull/356)
 
 ## 0.4.1
 
