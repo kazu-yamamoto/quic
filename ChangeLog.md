@@ -38,6 +38,8 @@
   [#355](https://github.com/kazu-yamamoto/quic/pull/355)
 * Take RTT samples as they are measured
   [#356](https://github.com/kazu-yamamoto/quic/pull/356)
+* Let the congestion window grow only if it is made use of
+  [#357](https://github.com/kazu-yamamoto/quic/pull/357)
 
 ## 0.4.1
 
