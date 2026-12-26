@@ -221,6 +221,10 @@ data Scenario
       --   another socket, the first one dead both ways from then on: a NAT
       --   that forgot the old mapping.
       MoveAtOnce (MVar ())
+    | -- | Once the MVar is filled, relay one datagram of the client's
+      --   through a socket which answers nothing, and the rest through
+      --   another one, the first one dead both ways: two moves in a row.
+      MoveTwice (MVar ())
     | -- | Once the MVar is filled, send the client's short-header datagrams
       --   from another socket until 3000 octets have gone, then none, and
       --   answer nothing: the octets each way there.
@@ -297,11 +301,11 @@ withPipeWith stray scenario body = do
                 -- the bracket has just closed.  That surfaces as "threadWait:
                 -- invalid argument (Bad file descriptor)" from a thread nobody is
                 -- watching, and buries whatever the test was really failing on.
-                E.bracket aside6 (mapM_ (close . fst)) $ \m6 ->
-                    E.bracket (startRelay saS sockC sockS sockA m6 irefC irefS) stopRelay $ \_ -> body
+                E.bracket (spareSocket addrS) (mapM_ (close . fst)) $ \mspare ->
+                    E.bracket (startRelay saS sockC sockS sockA mspare irefC irefS) stopRelay $ \_ -> body
   where
     -- Only for 'ForwardAside6', so that no other test needs IPv6.
-    aside6 = case scenario of
+    spareSocket addrS = case scenario of
         ForwardAside6 _ -> do
             a6 <-
                 NE.head <$> getAddrInfo (Just hints6) (Just "::1") (Just $ show testServerPort)
@@ -309,8 +313,13 @@ withPipeWith stray scenario body = do
             any6 <- NE.head <$> getAddrInfo (Just hints6) (Just "::1") (Just "0")
             bind s6 $ addrAddress any6
             return $ Just (s6, addrAddress a6)
+        MoveTwice _ -> do
+            s <- openSocket addrS
+            any4 <- resolve "0"
+            bind s $ addrAddress any4
+            return $ Just (s, addrAddress addrS)
         _ -> return Nothing
-    startRelay saS sockC sockS sockA m6 irefC irefS = do
+    startRelay saS sockC sockS sockA mspare irefC irefS = do
         stop <- newTVarIO False
         -- Where to send what comes back from the server.  Set once the client
         -- has introduced itself, which is before the server can have anything
@@ -318,7 +327,8 @@ withPipeWith stray scenario body = do
         peerRef <- newIORef Nothing
         -- The CIDs of the server's first long-header packet.
         cidsRef <- newIORef Nothing
-        -- Whether 'MoveAndBack' relays through the other socket now.
+        -- Whether 'MoveAndBack' and 'MoveTwice' relay through the other
+        -- socket now.
         movedRef <- newIORef False
         -- from client
         tid0 <- forkIO $ do
@@ -389,6 +399,7 @@ withPipeWith stray scenario body = do
                                         when b $ writeIORef movedRef False
                                         readIORef movedRef
                                 MoveAtOnce trigger -> isJust <$> tryReadMVar trigger
+                                MoveTwice _ -> readIORef movedRef
                                 SpoofAside trigger out _
                                     | BS.head bs1 .&. 0x80 == 0 -> do
                                         t <- isJust <$> tryReadMVar trigger
@@ -396,10 +407,16 @@ withPipeWith stray scenario body = do
                                             modifyIORef' out (+ BS.length bs1)
                                         return t
                                 _ -> return False
-                            let (sock, dst) = case (aside, m6) of
-                                    (True, Just (s6, sa6)) -> (s6, sa6)
-                                    (True, Nothing) -> (sockA, saS)
-                                    _ -> (sockS, saS)
+                            first <- case scenario of
+                                MoveTwice trigger -> isJust <$> tryTakeMVar trigger
+                                _ -> return False
+                            when first $ writeIORef movedRef True
+                            let (sock, dst) = case (scenario, mspare) of
+                                    (ForwardAside6 _, Just spare) | aside -> spare
+                                    (MoveTwice _, Just spare) | first -> spare
+                                    _
+                                        | aside -> (sockA, saS)
+                                        | otherwise -> (sockS, saS)
                             when (not spoofed && (isCC || not dropPacket)) $
                                 delayIf (shouldDelay scenario True n) $
                                     void $
@@ -414,6 +431,7 @@ withPipeWith stray scenario body = do
             silenced <- case scenario of
                 SilenceServer trigger -> isJust <$> tryReadMVar trigger
                 MoveAtOnce trigger -> isJust <$> tryReadMVar trigger
+                MoveTwice _ -> readIORef movedRef
                 SpoofAside trigger _ _ -> isJust <$> tryReadMVar trigger
                 _ -> return False
             let isCC = BS.length bs < 200
@@ -438,6 +456,7 @@ withPipeWith stray scenario body = do
             -- What the server sends to the other socket goes to the client.
             MoveAndBack _ _ -> relayAside
             MoveAtOnce _ -> relayAside
+            MoveTwice _ -> relayAside
             SpoofAside _ _ back -> relayLoop stop sockA $ \(bs, _) ->
                 modifyIORef' back (+ BS.length bs)
             ProbeAside _ back -> relayLoop stop sockA $ \(bs, _) ->

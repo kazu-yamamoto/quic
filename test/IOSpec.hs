@@ -561,6 +561,8 @@ spec = do
             testReturnPath cc sc waitS
         it "follows a client whose old address is dead at once" $
             testMoveAtOnce cc sc waitS
+        it "follows a client that moves on before the new one is validated" $
+            testMoveTwice cc sc waitS
         it "sends no more than three times what came to a spoofed address" $
             testSpoofedPath cc sc waitS
         it "answers a probe on the path it came in on" $
@@ -2696,6 +2698,31 @@ testReturnPath cc sc waitS = do
                 untilPath (/= original) 30
                 putMVar back ()
                 untilPath (== original) 30
+
+-- | RFC 9000 Sec 9.3: a client that moves to a third address while the
+--   second is being validated is followed there.  The server went on sending
+--   to the second one until its validation failed, after 3 s.
+testMoveTwice :: C.ClientConfig -> ServerConfig -> IO () -> IO ()
+testMoveTwice cc sc waitS = do
+    paths <- newEmptyMVar
+    trigger <- newEmptyMVar
+    withPipe (MoveTwice trigger) $
+        withAsync (pathEchoServer sc paths) $ \_ -> do
+            waitS
+            C.run cc $ \conn -> do
+                strm <- stream conn
+                echo strm "ping1" `shouldReturn` Just "ping1"
+                original <- takeMVar paths
+                -- Until the client has nothing else to send.
+                threadDelay 300000
+                putMVar trigger ()
+                sendStream strm "ping2"
+                Timeout.timeout 2000000 (recvStream strm 1024)
+                    `shouldReturn` Just "ping2"
+                _ <- takeMVar paths
+                echo strm "ping3" `shouldReturn` Just "ping3"
+                moved <- takeMVar paths
+                moved `shouldNotBe` original
 
 -- | A client probing a path without moving there is answered on it, in
 --   full size and with a CID of its own (RFC 9000 Sec 8.2.2 and 9.5), and

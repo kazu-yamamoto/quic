@@ -24,6 +24,8 @@ module Network.QUIC.Connection.Migration (
     setPeerStatelessResetToken,
     isStatelessRestTokenValid,
     claimMigration,
+    waitClaimMigration,
+    migrationOver,
     abandonMigration,
     checkResponse,
     validatePath,
@@ -574,6 +576,14 @@ claimMigration Connection{..} = atomically $ do
             writeTVar migrationState MigrationStarted
             return True
         _ -> return False
+
+-- | 'claimMigration' once the one under way, which is being given up, is
+--   over.
+waitClaimMigration :: Connection -> IO ()
+waitClaimMigration Connection{..} = atomically $ do
+    s <- readTVar migrationState
+    check $ s == NonMigration
+    writeTVar migrationState MigrationStarted
 
 -- | 'waitResponse', starting congestion control afresh for a new path as
 --   soon as it is validated.

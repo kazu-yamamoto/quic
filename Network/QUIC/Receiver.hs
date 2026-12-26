@@ -514,7 +514,24 @@ checkMigration conn rpkt sock peersa cidChanged = do
             -- Here rather than in the thread validating the path: the next
             -- packet would be taken for one more migration until it did.
             if abandoned then restorePathInfo conn previous else migrate
-        Nothing -> migrate
+        -- A third address while the second is being validated: that is
+        -- given up, back to the last validated one, to move from there.
+        Nothing -> do
+            validated <- getPrevPathInfo conn
+            abandoned <- abandonMigration conn
+            if abandoned
+                then do
+                    case validated of
+                        Nothing -> return ()
+                        Just path -> restorePathInfo conn path
+                    forkManaged conn "QUIC migration" $ do
+                        waitClaimMigration conn
+                        -- Unless a later packet has done it meanwhile.
+                        now <- peerSockAddr <$> getPathInfo conn
+                        if now == peersa
+                            then migrationOver conn
+                            else onClientMigration conn rpkt sock peersa cidChanged
+                else migrate
   where
     -- Claimed before the thread rather than inside it, so that a peer
     -- moving gets one thread for the migration and not one for every

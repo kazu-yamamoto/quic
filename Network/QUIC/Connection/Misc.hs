@@ -19,6 +19,7 @@ module Network.QUIC.Connection.Misc (
     closeRetiredSockets,
     getPathInfo,
     addPathInfo,
+    getPrevPathInfo,
     restorePathInfo,
     findPathInfo,
     getPeerAuthCIDs,
@@ -161,6 +162,10 @@ clearSocket Connection{..} =
 
 getPathInfo :: Connection -> IO PathInfo
 getPathInfo Connection{..} = currPathInfo <$> readIORef peerInfo
+
+-- | The path before the one in use, unless forgotten.
+getPrevPathInfo :: Connection -> IO (Maybe PathInfo)
+getPrevPathInfo Connection{..} = prevPathInfo <$> readIORef peerInfo
 
 -- | Moving to a path.  One where only the peer's port differs is not taken
 --   for another by congestion control (RFC 9000 Sec 9.4).  A client moving
