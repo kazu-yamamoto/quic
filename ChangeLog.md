@@ -46,6 +46,8 @@
   [#359](https://github.com/kazu-yamamoto/quic/pull/359)
 * Share the system certificate store among connections
   [#360](https://github.com/kazu-yamamoto/quic/pull/360)
+* Follow a peer to a third address during a validation
+  [#362](https://github.com/kazu-yamamoto/quic/pull/362)
 
 ## 0.4.1
 
