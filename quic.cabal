@@ -161,7 +161,7 @@ library
 
     if os(windows)
         cc-options:    -D_WINDOWS
-        build-depends: network >=4.0
+        build-depends: network >=4.0.1
 
 executable quic-server
     main-is:            quic-server.hs
