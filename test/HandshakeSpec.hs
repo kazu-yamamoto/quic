@@ -483,8 +483,6 @@ spec = do
             -- No QUIC bit, and a Destination Connection ID longer than v1's.
             -- The datagram too small to answer goes first, with a Source
             -- Connection ID of its own: the one answer must be the other's.
-            -- No receive waits for an answer that does not come, which a
-            -- timeout does not end on Windows.
             let dcid = BS.replicate 21 1
                 datagram scid n =
                     let hdr =
@@ -760,8 +758,7 @@ sendOversized n = do
 
 -- | Datagrams to the test server from one socket, and the first answer.
 --   Sent again until one comes: on Windows, the last test's server can
---   still hold the port for a while, and take them.  'recvFromWith' gives
---   up where a timeout around a receive does not on Windows.
+--   still hold the port for a while, and take them.
 sendRaw :: [BS.ByteString] -> IO BS.ByteString
 sendRaw bss = do
     let hints = NS.defaultHints{NS.addrSocketType = NS.Datagram}
@@ -852,8 +849,6 @@ withRetrying from to token action =
     E.bracket (udp from) NS.close $ \sc -> E.bracket (udp 0) NS.close $ \ss -> do
         client <- newEmptyMVar
         over <- newTVarIO False
-        -- Told to stop: on Windows, a thread in a plain receive cannot be
-        -- cancelled.
         let recvEach sock act = do
                 r <- NSB.recvFromWith sock 2048 (check =<< readTVar over)
                 case r of

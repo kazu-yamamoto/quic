@@ -590,6 +590,10 @@ waitValidated conn pathInfo = do
 -- A challenge is sent again, with a new payload, every one of those
 --   periods (Sec 8.2.1): a lost one is not resent, and with only one a
 --   single loss failed the validation.
+--
+-- The period is not doubled as that of an Initial is, which Sec 8.2.1
+--   says it SHOULD be: that would leave two challenges, not three, before
+--   the time is over, to save one packet.
 waitResponse :: Connection -> PathInfo -> IO Bool
 waitResponse conn@Connection{..} pathInfo = do
     pto <- getPTO connLDCC

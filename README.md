@@ -9,18 +9,15 @@ This package implements QUIC based on Haskell lightweight threads.
 
 ### Windows
 
-This package works under the native I/O manager (WinIO) only.  An
-executable using it must say so, since a library cannot:
+This package needs `network` 4.0 or later there, and so GHC 9.12.5 or
+later in 9.12, or 9.14.2 or later.  It works under the native I/O manager
+(WinIO) only.  An executable using it must say so, since a library cannot:
 
 ```
 ghc-options: -threaded
 if os(windows)
     ghc-options: -with-rtsopts=--io-manager=native
 ```
-
-Under the other I/O manager (MIO) a handshake does not complete: a thread
-blocked in a socket call cannot be reached by an asynchronous exception
-there, so the timeouts this package relies on never fire.
 
 This package covers:
 

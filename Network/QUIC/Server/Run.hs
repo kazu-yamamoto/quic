@@ -75,8 +75,7 @@ run conf server = do
             return (dispatch, ssas)
     -- Telling the dispatchers, and then waiting for them.  They end where
     -- they wait, on the state 'stopServerHard' sets; nothing is thrown at
-    -- them, which matters because on Windows an exception would not reach a
-    -- thread blocked in a socket call anyway.
+    -- them.
     --
     -- The waiting is what lets the sockets be closed below: a dispatcher
     -- which has returned has given up its receive, and the connections

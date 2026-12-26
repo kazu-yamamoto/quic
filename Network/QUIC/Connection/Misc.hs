@@ -331,10 +331,8 @@ waitManaged Connection{..} = T.waitUntilAllGone readers
 -- no cap on it.
 killReaders :: Connection -> IO ()
 killReaders conn@Connection{..} = do
-    -- Telling the reader of the current socket to go.  'stopAfter' below
-    -- throws into the threads it manages, and an asynchronous exception
-    -- does not reach one blocked in a socket call on Windows; the reader
-    -- waits on this variable beside its receive instead.
+    -- Telling the reader of the current socket to go: it waits on this
+    -- variable beside its receive.
     retired <- getSocketRetire conn
     atomically $ writeTVar retired True
     T.stopAfter readers (return ()) $ \_ -> return ()

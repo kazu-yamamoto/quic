@@ -160,7 +160,8 @@ library
         cc-options: -DOS_MacOS
 
     if os(windows)
-        cc-options: -D_WINDOWS
+        cc-options:    -D_WINDOWS
+        build-depends: network >=4.0
 
 executable quic-server
     main-is:            quic-server.hs
