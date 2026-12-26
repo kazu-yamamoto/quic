@@ -210,6 +210,7 @@ main = reportingErrors quicErrors $ do
     -- Filled by each connection's closer, never blocking it: with -R or
     -- -Z a second connection closes before the first fill is taken.
     closed <- newEmptyTMVarIO
+    keylog <- getLogger optKeyLogFile
     let ccalpn ver
             | optPerformance /= 0 = return $ Just ["perf"]
             | otherwise =
@@ -237,7 +238,7 @@ main = reportingErrors quicErrors $ do
                 , ccDebugLog = optDebugLog
                 , ccVersions = gvers $ ccVersions cc0
                 , ccParameters = setTPQuantum $ ccParameters cc0
-                , ccKeyLog = getLogger optKeyLogFile
+                , ccKeyLog = keylog
                 , ccGroups = getGroups (ccGroups cc0) optGroups
                 , ccQLog = optQLogDir
                 , ccHooks =
