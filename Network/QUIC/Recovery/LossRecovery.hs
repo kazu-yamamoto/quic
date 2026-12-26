@@ -16,7 +16,6 @@ import Data.Sequence qualified as Seq
 import Network.QUIC.Connector
 import Network.QUIC.Imports
 import Network.QUIC.Qlog
-import Network.QUIC.Recovery.Constants
 import Network.QUIC.Recovery.Detect
 import Network.QUIC.Recovery.Metrics
 import Network.QUIC.Recovery.Misc
@@ -94,7 +93,8 @@ onAckReceived ldcc@LDCC{..} lvl ackInfo@(AckInfo largestAcked _ _) ackDelay = do
                 )
                 $ do
                     rtt <- getElapsedTimeMicrosecond $ spTimeSent lastPkt
-                    let latestRtt = max rtt kGranularity
+                    -- 0 stands for no sample yet.
+                    let latestRtt = max rtt $ Microseconds 1
                     updateRTT ldcc lvl (spPath lastPkt) latestRtt ackDelay
 
             {- fimxe
