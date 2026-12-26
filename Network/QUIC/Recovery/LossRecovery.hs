@@ -169,10 +169,13 @@ onPacketsAcked ldcc@LDCC{..} ackedPackets = metricsUpdated ldcc $ do
             , ccMode = ccMode'
             }
       where
+        -- RFC 9002 Sec 7.8.  Only below half: what is in flight falls short
+        -- of the window for a while even if there is more to send.
+        underused = bytesInFlight * 2 < congestionWindow
         (congestionWindow', bytesAcked', ccMode') =
             foldl' (.+) (congestionWindow, bytesAcked, ccMode) $
                 Seq.filter (isCounted cc) ackedPackets
-        (cwin, acked, _) .+ sp@SentPacket{..} = (cwin', acked', mode')
+        (cwin, acked, mode) .+ sp@SentPacket{..} = (cwin', acked', mode')
           where
             isRecovery = inCongestionRecovery spTimeSent congestionRecoveryStartTime
             -- What this packet cost the window, which is nothing unless it
@@ -185,9 +188,8 @@ onPacketsAcked ldcc@LDCC{..} ackedPackets = metricsUpdated ldcc $ do
             (cwin', acked', mode')
                 -- Do not increase congestion window in recovery period.
                 | isRecovery = (cwin, acked, Recovery)
-                -- fixme: Do not increase congestion_window if application
-                -- limited or flow control limited.
-                --
+                -- Nor if it is not made use of.
+                | underused = (cwin, acked, mode)
                 -- Slow start.
                 | cwin < ssthresh = (cwin + sz, acked, SlowStart)
                 -- Congestion avoidance.

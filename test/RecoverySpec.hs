@@ -6,6 +6,7 @@ import Control.Concurrent (getNumCapabilities, setNumCapabilities)
 import Control.Concurrent.Async (concurrently)
 import Control.Concurrent.STM
 import Control.Exception qualified as E
+import Control.Monad (forM_)
 import Data.ByteString.Short ()
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Maybe (isJust)
@@ -121,6 +122,33 @@ spec = do
             latestRTT rtt `shouldSatisfy` (\r -> r > 0 && r <= max 1 elapsed)
             (smoothedRTT rtt, minRTT rtt) `shouldBe` (latestRTT rtt, latestRTT rtt)
 
+    -- What is not made use of says nothing of what the path can take.
+    describe "the congestion window" $ do
+        let acked n = do
+                cs <- newConnState Client
+                ldcc <- newLDCC cs (\_ -> return ()) (\_ _ -> return ())
+                setInitialCongestionWindow ldcc 1200
+                now <- getTimeMicrosecond
+                forM_ [0 .. n - 1] $ \pn ->
+                    onPacketSent
+                        ldcc
+                        (sp pn True now)
+                            { spEncryptionLevel = RTT1Level
+                            , spSentBytes = 1200
+                            , spPlainPacket =
+                                PlainPacket (Short $ toCID "") (Plain (Flags 0) pn [Ping] 0)
+                            }
+                let window = congestionWindow <$> readTVarIO (recoveryCC ldcc)
+                window0 <- window
+                onAckReceived ldcc RTT1Level (AckInfo 0 0 []) 0
+                window1 <- window
+                return $ window1 - window0
+        it "grows if it is made use of" $ do
+            acked 4 `shouldReturn` 1200
+            acked 2 `shouldReturn` 1200
+        it "does not grow if less than half of it is in flight [Recovery 7.8]" $
+            acked 1 `shouldReturn` 0
+
     describe "a packet sent on the path before" $ do
         let moved = do
                 cs <- newConnState Server
@@ -134,7 +162,7 @@ spec = do
                         onPacketSent ldcc $
                             (sp pn True now)
                                 { spEncryptionLevel = RTT1Level
-                                , spSentBytes = 1000
+                                , spSentBytes = 1200
                                 , spPath = path
                                 , spPlainPacket =
                                     PlainPacket (Short $ toCID "") (Plain (Flags 0) pn [Ping] 0)
@@ -145,23 +173,23 @@ spec = do
                 new <- startPath ldcc
                 -- The old path is challenged after the move.
                 mapM_ (uncurry send) [(new, 2), (0, 3), (new, 4)]
-                bytesInFlight <$> cc `shouldReturn` 5000
+                bytesInFlight <$> cc `shouldReturn` 6000
                 onPathValidated ldcc new
                 atomically $ writeTVar (connectionState cs) Established
                 return (ldcc, cc, ack, readIORef resent)
         it "is not in flight on the new one" $ do
             (_, cc, _, _) <- moved
-            bytesInFlight <$> cc `shouldReturn` 2000
+            bytesInFlight <$> cc `shouldReturn` 2400
             numOfAckEliciting <$> cc `shouldReturn` 5
         it "opens no window and gives no RTT sample when acknowledged" $ do
             (ldcc, cc, ack, _) <- moved
             window <- congestionWindow <$> cc
             ack 3 0
             congestionWindow <$> cc `shouldReturn` window
-            bytesInFlight <$> cc `shouldReturn` 2000
+            bytesInFlight <$> cc `shouldReturn` 2400
             latestRTT <$> readIORef (recoveryRTT ldcc) `shouldReturn` Microseconds 0
             ack 4 0
-            congestionWindow <$> cc `shouldReturn` window + 1000
+            congestionWindow <$> cc `shouldReturn` window + 1200
             rtt <- latestRTT <$> readIORef (recoveryRTT ldcc)
             rtt `shouldSatisfy` (> Microseconds 0)
         -- Or its loss would go unnoticed when nothing else is sent.
@@ -177,8 +205,8 @@ spec = do
             ack 4 0
             resent `shouldReturn` [1, 0]
             congestionRecoveryStartTime <$> cc `shouldReturn` Nothing
-            congestionWindow <$> cc `shouldReturn` window + 1000
-            bytesInFlight <$> cc `shouldReturn` 1000
+            congestionWindow <$> cc `shouldReturn` window + 1200
+            bytesInFlight <$> cc `shouldReturn` 1200
             numOfAckEliciting <$> cc `shouldReturn` 2
     describe "persistent congestion" $ do
         it "does not find a pair" $ do
