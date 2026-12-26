@@ -1014,6 +1014,9 @@ processFrame conn RTT1Level (RetireConnectionID sn) = do
 -- RFC 9000 Sec 12.4: allowed in 0-RTT too, unlike RETIRE_CONNECTION_ID and
 -- PATH_RESPONSE.  The answer goes in 1-RTT, as always.
 processFrame conn lvl (PathChallenge dat) | lvl == RTT0Level || lvl == RTT1Level = do
+    -- A client changing its socket between the arrival of a challenge and
+    -- here answers from the new one, against RFC 9000 Sec 8.2.2.  Left so:
+    -- rare, and no worse than a lost challenge, as it has left that path.
     ok <- withinPathResponseLimit conn
     when ok $ sendFrames conn RTT1Level [PathResponse dat]
 processFrame conn RTT1Level (PathResponse dat) =

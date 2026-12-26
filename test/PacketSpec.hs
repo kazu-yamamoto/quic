@@ -33,6 +33,21 @@ spec = do
             let bs = BS.cons (BS.head bs0 .&. 0xbf) $ BS.tail bs0
             pkts <- decodePackets bs True
             [p | PacketIV p <- pkts] `shouldBe` [vn]
+    describe "coalesced packets" $ do
+        -- Only the Destination CID differs, in its last octet.
+        let hs c =
+                BS.concat
+                    ["\xe0\0\0\0\1\8dcid000", BS.singleton c, "\4scid\x40\x20", BS.replicate 32 7]
+            cids ps = [headerMyCID hdr | (CryptPacket hdr _, _, _) <- ps]
+        it "are ignored if for another connection ID [Transport 12.2]" $ do
+            let bs = BS.concat [hs 0x61, hs 0x62, hs 0x61]
+            pkts <- decodeCryptPackets bs True
+            cids pkts `shouldBe` [toCID "dcid000a", toCID "dcid000a"]
+            -- Received all the same, for the anti-amplification limit.
+            sum [siz | (_, _, siz) <- pkts] `shouldBe` BS.length bs
+        it "are all taken if for the same one" $ do
+            pkts <- decodeCryptPackets (BS.concat [hs 0x61, hs 0x61]) True
+            length pkts `shouldBe` 2
     describe "test vector" $ do
         it "describes example of Client Initial version 1" $ do
             conns <- makeConnections serverConf Version1

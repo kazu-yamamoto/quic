@@ -56,12 +56,20 @@ decodeLongHeaderInvariants bs0 = do
 
 -- Client uses this.
 decodePackets :: ByteString -> Bool -> IO [PacketI]
-decodePackets bs0 checkQuicBit = loop bs0 id
+decodePackets bs0 checkQuicBit = loop bs0 Nothing id
   where
-    loop "" build = return $ build [] -- fixme
-    loop bs build = do
+    loop "" _ build = return $ build [] -- fixme
+    loop bs mfirst build = do
         (pkt, rest) <- decodePacket bs checkQuicBit
-        loop rest (build . (pkt :))
+        case pkt of
+            PacketIC (CryptPacket hdr _) _ siz -> case mfirst of
+                -- RFC 9000 Sec 12.2: a packet for another connection ID
+                -- than the first one's is ignored.
+                Just cid
+                    | cid /= headerMyCID hdr ->
+                        loop rest mfirst (build . (PacketIB BrokenPacket siz :))
+                _ -> loop rest (Just $ headerMyCID hdr) (build . (pkt :))
+            _ -> loop rest mfirst (build . (pkt :))
 
 decodePacket :: ByteString -> Bool -> IO (PacketI, ByteString)
 decodePacket bs checkQuicBit = E.handle handler $ withReadBuffer bs $ \rbuf -> do
