@@ -32,7 +32,7 @@ clientHandshaker callbacks ClientConfig{..} ver myAuthCIDs establish use0RTT = d
         if ccValidate
             then
                 if isEmptyCertificateStore ccCAStore
-                    then getSystemCertificateStore
+                    then getCachedSystemCertificateStore
                     else return ccCAStore
             else return mempty
     tlsQUICClient (cparams caStore) callbacks

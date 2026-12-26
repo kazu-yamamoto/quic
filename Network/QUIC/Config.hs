@@ -117,6 +117,11 @@ data ClientConfig = ClientConfig
     -- Default: 'True'
     , ccOnServerCertificate :: OnServerCertificate
     , ccCAStore :: CertificateStore
+    -- ^ The certificate store to validate with.  If empty, the store of the
+    --   system is used.  It is loaded once and shared in the process for an
+    --   hour.
+    --
+    -- Default: 'mempty'
     , ccResumption :: ResumptionInfo
     -- ^ Use resumption on the 2nd connection if possible.
     , ccPacketSize :: Maybe Int
