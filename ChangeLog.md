@@ -50,6 +50,8 @@
   [#362](https://github.com/kazu-yamamoto/quic/pull/362)
 * Ignore coalesced packets for another connection ID
   [#363](https://github.com/kazu-yamamoto/quic/pull/363)
+* Need network 4.0.1 on Windows
+  [#364](https://github.com/kazu-yamamoto/quic/pull/364)
 
 ## 0.4.1
 
