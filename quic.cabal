@@ -139,7 +139,7 @@ library
         crypton >=2.1.0 && <2.4,
         crypton-x509 >=1.9.0 && <1.12,
         crypton-x509-store >=1.9.0 && <1.11,
-        crypton-x509-system >=1.9.0 && <1.11,
+        crypton-x509-system >=1.10.3 && <1.11,
         crypton-x509-validation >=1.9.0 && <1.12,
         fast-logger >=3.2.8 && <3.4,
         filepath,
