@@ -71,16 +71,17 @@ sendPacket conn spkts0 = getMaxPacketSize conn >>= go
     -- timeout ends it.
     ackOnly = all (not . spAckEliciting) spkts0
     waitWindow maxSiz
-        | ackOnly = return Nothing
-        | otherwise =
-            (Just <$> takePingSTM ldcc)
-                `orElse` (Nothing <$ checkWindowOpenSTM ldcc maxSiz)
+        | ackOnly = \_ -> return $ Just Nothing
+        | otherwise = waitRoomSTM ldcc maxSiz
     go maxSiz = do
+        mwait <- if ackOnly then return Nothing else startPacing ldcc maxSiz
         -- Once the connection has ended, nothing acknowledges the bytes in
         -- flight and the window stays shut: what does not fit is dropped.
         r <-
             atomically $
-                (send1 maxSiz <$> waitWindow maxSiz)
+                ( maybe (endPacing ldcc maxSiz >> go maxSiz) (send1 maxSiz)
+                    <$> waitWindow maxSiz mwait
+                )
                     `orElse` (return () <$ connectionEndedSTM conn)
                     `orElse` ((>> go maxSiz) . sendOutput conn <$> takePathProbeSTM conn)
         r
@@ -111,6 +112,28 @@ sendPacket conn spkts0 = getMaxPacketSize conn >>= go
                     sendPingPacket conn lvl
                     go maxSiz
             _ -> sendBuilt conn maxSiz mx spkts0
+
+-- | The timer to wait for before the next packet, if pacing asks to.
+startPacing :: LDCC -> Int -> IO (Maybe (TVar Bool))
+startPacing ldcc maxSiz = do
+    mdelay <- getTimeMicrosecond >>= pacingDelay ldcc maxSiz
+    case mdelay of
+        Nothing -> return Nothing
+        Just us -> Just <$> registerDelay (toDelay us)
+
+endPacing :: LDCC -> Int -> IO ()
+endPacing ldcc maxSiz = getTimeMicrosecond >>= pacingWaited ldcc maxSiz
+
+-- | Waiting for the congestion window to have room for a packet, or a PTO
+--   probe, which needs none.  'Nothing' once the timer of pacing, waited
+--   for first, is over.
+waitRoomSTM
+    :: LDCC -> Int -> Maybe (TVar Bool) -> STM (Maybe (Maybe EncryptionLevel))
+waitRoomSTM ldcc maxSiz mwait = (Just . Just <$> takePingSTM ldcc) `orElse` room
+  where
+    room = case mwait of
+        Nothing -> Just Nothing <$ checkWindowOpenSTM ldcc maxSiz
+        Just over -> Nothing <$ (readTVar over >>= check)
 
 -- | Sending packets built from the given ones, the congestion window
 --   already waited for; with the level of the PTO probe they are, if so.
@@ -682,35 +705,40 @@ streamBudget maxSiz = maxSiz - packetOverhead + streamFrameMaxOverhead
 sendStreams :: Connection -> IO ()
 sendStreams conn = do
     maxSiz <- getMaxPacketSize conn
+    mwait <- startPacing ldcc maxSiz
     r <-
         atomically $
-            (Just . Just <$> takePingSTM ldcc)
-                `orElse` (Just Nothing <$ checkWindowOpenSTM ldcc maxSiz)
+            (Just <$> waitRoomSTM ldcc maxSiz mwait)
                 `orElse` (Nothing <$ elsewhere)
     case r of
         Nothing -> return ()
+        Just Nothing -> endPacing ldcc maxSiz >> sendStreams conn
+        Just (Just mx) -> sendWith maxSiz mx
+  where
+    ldcc = connLDCC conn
+    sendWith maxSiz r = case r of
         -- A probe for the handshake, which STREAM frames are not.
-        Just (Just lvl)
+        Just lvl
             | lvl `elem` [InitialLevel, HandshakeLevel] -> sendPingPacket conn lvl
-        Just Nothing -> do
+        Nothing -> do
             mgso <- readIORef $ connGSO conn
             established <- isConnectionEstablished conn
             room <- atomically $ windowRoomSTM ldcc
+            paced <- getTimeMicrosecond >>= pacingRoom ldcc maxSiz
             pathInfo <- getPathInfo conn
             pathRoom <- antiAmplificationRoom conn pathInfo
             let k =
                     minimum
                         [ gsoMaxSegments
                         , room `div` maxSiz
+                        , paced `div` maxSiz
                         , pathRoom `div` maxSiz
                         , gsoBufferSize `div` maxSiz
                         ]
             case mgso of
                 Just gso | established && k >= 2 -> sendStreamsGSO conn gso pathInfo maxSiz k
                 _ -> sendOne Nothing
-        Just mx -> sendOne mx
-  where
-    ldcc = connLDCC conn
+        mx -> sendOne mx
     -- Control frames go out first, and the end is for the sender loop.
     elsewhere =
         connectionEndedSTM conn

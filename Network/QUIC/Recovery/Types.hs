@@ -13,6 +13,7 @@ module Network.QUIC.Recovery.Types (
     emptySentPackets,
     RTT (..),
     initialRTT,
+    Pacer (..),
     CCMode (..),
     CC (..),
     initialCC,
@@ -171,6 +172,16 @@ initialRTT =
 
 ----------------------------------------------------------------
 
+-- | What may be sent at the time, in octets: negative after a probe, which
+--   is not paced.
+data Pacer = Pacer
+    { pacerRoom :: Int
+    , pacerTime :: TimeMicrosecond
+    }
+    deriving (Eq, Show)
+
+----------------------------------------------------------------
+
 data CCMode
     = SlowStart
     | Avoidance
@@ -317,6 +328,7 @@ data LDCC = LDCC
     , putRetrans :: PlainPacket -> StreamResets -> IO ()
     , recoveryRTT :: IORef RTT
     , recoveryCC :: TVar CC
+    , pacer :: IORef Pacer
     , spaceDiscarded :: Array EncryptionLevel (IORef Bool)
     , sentPackets :: Array EncryptionLevel (IORef SentPackets)
     , lossDetection :: Array EncryptionLevel (IORef LossDetection)
@@ -360,6 +372,7 @@ newLDCC cs qLog put =
     LDCC cs qLog put
         <$> newIORef initialRTT
         <*> newTVarIO initialCC
+        <*> newIORef (Pacer 0 timeMicrosecond0)
         <*> makeSpaceDiscarded
         <*> makeSentPackets
         <*> makeLossDetection

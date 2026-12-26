@@ -91,6 +91,7 @@ library
         Network.QUIC.Recovery.LossRecovery
         Network.QUIC.Recovery.Metrics
         Network.QUIC.Recovery.Misc
+        Network.QUIC.Recovery.Pacing
         Network.QUIC.Recovery.PeerPacketNumbers
         Network.QUIC.Recovery.Persistent
         Network.QUIC.Recovery.Release

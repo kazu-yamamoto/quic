@@ -24,6 +24,10 @@ module Network.QUIC.Recovery (
     getLargestAcked,
     getAndSetPacketNumberSpaceDiscarded,
     setMaxAckDaley,
+    -- Pacing
+    pacingRoom,
+    pacingDelay,
+    pacingWaited,
     -- PeerPacketNumbers
     getPeerPacketNumbers,
     fromPeerPacketNumbers,
@@ -79,6 +83,7 @@ import Network.QUIC.Recovery.Interface
 import Network.QUIC.Recovery.LossRecovery
 import Network.QUIC.Recovery.Metrics
 import Network.QUIC.Recovery.Misc
+import Network.QUIC.Recovery.Pacing
 import Network.QUIC.Recovery.PeerPacketNumbers
 import Network.QUIC.Recovery.Persistent
 import Network.QUIC.Recovery.Release
