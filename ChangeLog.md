@@ -44,6 +44,8 @@
   [#358](https://github.com/kazu-yamamoto/quic/pull/358)
 * Need network 4.0 on Windows
   [#359](https://github.com/kazu-yamamoto/quic/pull/359)
+* Share the system certificate store among connections
+  [#360](https://github.com/kazu-yamamoto/quic/pull/360)
 
 ## 0.4.1
 
