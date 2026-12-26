@@ -42,6 +42,8 @@
   [#357](https://github.com/kazu-yamamoto/quic/pull/357)
 * Pace the packets sent
   [#358](https://github.com/kazu-yamamoto/quic/pull/358)
+* Need network 4.0 on Windows
+  [#359](https://github.com/kazu-yamamoto/quic/pull/359)
 
 ## 0.4.1
 
