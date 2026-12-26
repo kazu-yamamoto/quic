@@ -9,7 +9,7 @@ This package implements QUIC based on Haskell lightweight threads.
 
 ### Windows
 
-This package needs `network` 4.0 or later there, and so GHC 9.12.5 or
+This package needs `network` 4.0.1 or later there, and so GHC 9.12.5 or
 later in 9.12, or 9.14.2 or later.  It works under the native I/O manager
 (WinIO) only.  An executable using it must say so, since a library cannot:
 
