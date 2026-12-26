@@ -44,24 +44,36 @@ setToken Connection{..} token = atomicModifyIORef'' roleInfo $
     \ci -> ci{clientInitialToken = token}
 
 getToken :: Connection -> IO Token
-getToken conn@Connection{..}
-    | isClient conn = clientInitialToken <$> readIORef roleInfo
-    | otherwise = return emptyToken
+getToken Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ClientInfo{..} -> return clientInitialToken
+        _ -> return emptyToken
 
 ----------------------------------------------------------------
 
 -- | Getting information about resumption.
 getResumptionInfo :: Connection -> IO ResumptionInfo
-getResumptionInfo Connection{..} = resumptionInfo <$> readIORef roleInfo
+getResumptionInfo Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ClientInfo{..} -> return resumptionInfo
+        _ -> return defaultResumptionInfo
+
+-- | Only a client has it: nothing is done on a server.
+modifyResumptionInfo
+    :: Connection -> (ResumptionInfo -> ResumptionInfo) -> IO ()
+modifyResumptionInfo Connection{..} f = atomicModifyIORef'' roleInfo $ \ri ->
+    case ri of
+        ClientInfo{..} -> ri{resumptionInfo = f resumptionInfo}
+        _ -> ri
 
 ----------------------------------------------------------------
 
 setRetried :: Connection -> Bool -> IO ()
 setRetried conn@Connection{..} r
-    | isClient conn = atomicModifyIORef'' roleInfo $ \ci ->
-        ci
-            { resumptionInfo = (resumptionInfo ci){resumptionRetry = r}
-            }
+    | isClient conn = modifyResumptionInfo conn $ \resumInfo ->
+        resumInfo{resumptionRetry = r}
     | otherwise = atomicModifyIORef'' roleInfo $ \si -> si{askRetry = r}
 
 -- | The server's Source CID, once the first Initial from it decrypted.
@@ -71,14 +83,18 @@ setServerSCID conn@Connection{..} cid
     | otherwise = return ()
 
 getServerSCID :: Connection -> IO (Maybe CID)
-getServerSCID conn@Connection{..}
-    | isClient conn = serverSCID <$> readIORef roleInfo
-    | otherwise = return Nothing
+getServerSCID Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ClientInfo{..} -> return serverSCID
+        _ -> return Nothing
 
 getRetried :: Connection -> IO Bool
-getRetried conn@Connection{..}
-    | isClient conn = resumptionRetry . resumptionInfo <$> readIORef roleInfo
-    | otherwise = askRetry <$> readIORef roleInfo
+getRetried Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ClientInfo{..} -> return $ resumptionRetry resumptionInfo
+        ServerInfo{..} -> return askRetry
 
 ----------------------------------------------------------------
 
@@ -91,44 +107,37 @@ setIncompatibleVN conn@Connection{..} icvn
     | otherwise = return ()
 
 getIncompatibleVN :: Connection -> IO Bool
-getIncompatibleVN conn@Connection{..}
-    | isClient conn = incompatibleVN <$> readIORef roleInfo
-    | otherwise = return False
+getIncompatibleVN Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ClientInfo{..} -> return incompatibleVN
+        _ -> return False
 
 ----------------------------------------------------------------
 
 setResumptionSession :: Connection -> SessionEstablish
-setResumptionSession conn@Connection{..} si sd = do
+setResumptionSession conn si sd = do
     ver <- getVersion conn
-    atomicModifyIORef'' roleInfo $ \ci ->
-        let resumInfo = resumptionInfo ci
-         in ci
-                { resumptionInfo =
-                    resumInfo
-                        { resumptionVersion = ver
-                        , resumptionSession = (si, sd) : resumptionSession resumInfo
-                        }
-                }
+    modifyResumptionInfo conn $ \resumInfo ->
+        resumInfo
+            { resumptionVersion = ver
+            , resumptionSession = (si, sd) : resumptionSession resumInfo
+            }
     return Nothing
 
 setNewToken :: Connection -> Token -> IO ()
-setNewToken conn@Connection{..} token = do
+setNewToken conn token = do
     ver <- getVersion conn
-    atomicModifyIORef'' roleInfo $ \ci ->
-        ci
-            { resumptionInfo =
-                (resumptionInfo ci)
-                    { resumptionVersion = ver
-                    , resumptionToken = token
-                    }
+    modifyResumptionInfo conn $ \resumInfo ->
+        resumInfo
+            { resumptionVersion = ver
+            , resumptionToken = token
             }
 
 setResumptionParameters :: Connection -> Parameters -> IO ()
-setResumptionParameters Connection{..} params = do
-    atomicModifyIORef'' roleInfo $ \ci ->
-        ci
-            { resumptionInfo = parametersToResumption (resumptionInfo ci) params
-            }
+setResumptionParameters conn params =
+    modifyResumptionInfo conn $ \resumInfo ->
+        parametersToResumption resumInfo params
 
 parametersToResumption :: ResumptionInfo -> Parameters -> ResumptionInfo
 parametersToResumption ri Parameters{..} =
@@ -154,10 +163,18 @@ setRegister Connection{..} regisrer unregister = atomicModifyIORef'' roleInfo $ 
         }
 
 getRegister :: Connection -> IO (CID -> Connection -> IO ())
-getRegister Connection{..} = registerCID <$> readIORef roleInfo
+getRegister Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ServerInfo{..} -> return registerCID
+        _ -> return $ \_ _ -> return ()
 
 getUnregister :: Connection -> IO (CID -> IO ())
-getUnregister Connection{..} = unregisterCID <$> readIORef roleInfo
+getUnregister Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ServerInfo{..} -> return unregisterCID
+        _ -> return $ \_ -> return ()
 
 ----------------------------------------------------------------
 
@@ -166,7 +183,11 @@ setTokenManager Connection{..} mgr = atomicModifyIORef'' roleInfo $
     \si -> si{tokenManager = mgr}
 
 getTokenManager :: Connection -> IO CT.TokenManager
-getTokenManager Connection{..} = tokenManager <$> readIORef roleInfo
+getTokenManager Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ServerInfo{..} -> return tokenManager
+        _ -> return $ error "getTokenManager: not a server"
 
 ----------------------------------------------------------------
 
@@ -175,7 +196,11 @@ setStopServer Connection{..} action = atomicModifyIORef'' roleInfo $
     \si -> si{stopServer = action}
 
 getStopServer :: Connection -> IO (IO ())
-getStopServer Connection{..} = stopServer <$> readIORef roleInfo
+getStopServer Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ServerInfo{..} -> return stopServer
+        _ -> return $ return ()
 
 ----------------------------------------------------------------
 
@@ -184,7 +209,11 @@ setCertificateChain Connection{..} mcc = atomicModifyIORef'' roleInfo $
     \si -> si{certChain = mcc}
 
 getCertificateChain :: Connection -> IO (Maybe CertificateChain)
-getCertificateChain Connection{..} = certChain <$> readIORef roleInfo
+getCertificateChain Connection{..} = do
+    ri <- readIORef roleInfo
+    case ri of
+        ServerInfo{..} -> return certChain
+        _ -> return Nothing
 
 ----------------------------------------------------------------
 
