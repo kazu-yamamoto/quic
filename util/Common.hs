@@ -15,6 +15,7 @@ module Common (
     quicErrors,
 ) where
 
+import Control.Concurrent (newMVar, withMVar)
 import Control.Exception qualified as E
 import Control.Monad (foldM)
 import Data.Bits
@@ -56,9 +57,13 @@ split c s = case break (c ==) s of
     (s', "") -> [s']
     (s', r) -> s' : split c (drop 1 r)
 
-getLogger :: Maybe FilePath -> (String -> IO ())
-getLogger Nothing = defaultKeyLogger
-getLogger (Just file) = \msg -> appendFile file (msg ++ "\n")
+-- | Logging keys to the file if given.  One at a time: a file being
+--   written cannot be opened again.
+getLogger :: Maybe FilePath -> IO (String -> IO ())
+getLogger Nothing = return defaultKeyLogger
+getLogger (Just file) = do
+    lock <- newMVar ()
+    return $ \msg -> withMVar lock $ \_ -> appendFile file (msg ++ "\n")
 
 makeProtos :: Version -> (ByteString, ByteString)
 makeProtos Version1 = ("h3", "hq-interop")
