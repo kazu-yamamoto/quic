@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/quic.svg" alt="quic logo" height="160">
+</p>
+
 ![GitHub Actions status](https://github.com/kazu-yamamoto/quic/workflows/Haskell%20CI/badge.svg)
 
 ## IETF QUIC implementation in Haskell
