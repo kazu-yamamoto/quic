@@ -1,5 +1,10 @@
 # ChangeLog
 
+## 0.4.3
+
+* Copy joined chunks only when both are small
+  [#368](https://github.com/kazu-yamamoto/quic/pull/368)
+
 ## 0.4.2
 
 * Validate a new path without stalling, and hold GSO to its limit
