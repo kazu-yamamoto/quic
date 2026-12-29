@@ -4,6 +4,8 @@
 
 * Copy joined chunks only when both are small
   [#368](https://github.com/kazu-yamamoto/quic/pull/368)
+* Keep only the newest packet numbers to acknowledge
+  [#369](https://github.com/kazu-yamamoto/quic/pull/369)
 
 ## 0.4.2
 
