@@ -29,6 +29,20 @@ spec = do
             candidates `shouldReturn` Seq.singleton lost
             onAckReceived ldcc RTT1Level (AckInfo 1 0 []) 0
             candidates `shouldReturn` Seq.empty
+    -- Only an acknowledged ACK makes them fewer otherwise, and a peer sending
+    -- nothing but PINGs acknowledges none.
+    describe "the packet numbers to acknowledge" $
+        it "are kept only near the largest" $ do
+            cs <- newConnState Server
+            ldcc <- newLDCC cs (\_ -> return ()) (\_ _ -> return ())
+            let receive pn = onPacketReceived ldcc RTT1Level pn timeMicrosecond0
+                kept = fromPeerPacketNumbers <$> getPeerPacketNumbers ldcc RTT1Level
+                largest = 3 * receivedWindow
+                late = largest - 10
+            mapM_ receive $ filter (/= late) [0 .. largest]
+            -- One that comes late is still acknowledged.
+            receive late
+            kept `shouldReturn` [largest, largest - 1 .. largest - receivedWindow]
     describe "PTO" $ do
         it "is armed for the space that expires first" $ do
             cs <- newConnState Server

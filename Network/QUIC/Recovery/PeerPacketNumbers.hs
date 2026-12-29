@@ -26,12 +26,19 @@ import Network.QUIC.Types
 getPeerPacketNumbers :: LDCC -> EncryptionLevel -> IO PeerPacketNumbers
 getPeerPacketNumbers LDCC{..} lvl = readIORef (peerPacketNumbers ! lvl)
 
+-- | Remembering a packet number to acknowledge, and forgetting those too old.
+--   Each ACK walks what is here, and a peer which is sent nothing but ACKs
+--   acknowledges none of them, so nothing else would make it shorter.
 {-# INLINE addPeerPacketNumbers #-}
 addPeerPacketNumbers :: LDCC -> EncryptionLevel -> PacketNumber -> IO ()
 addPeerPacketNumbers LDCC{..} lvl pn =
     atomicModifyIORef'' (peerPacketNumbers ! lvl) add
   where
-    add (PeerPacketNumbers pns) = PeerPacketNumbers $ IntSet.insert pn pns
+    add (PeerPacketNumbers pns) =
+        PeerPacketNumbers $
+            snd $
+                IntSet.split (pn - receivedWindow - 1) $
+                    IntSet.insert pn pns
 
 {-# INLINE delPeerPacketNumbers #-}
 delPeerPacketNumbers :: LDCC -> EncryptionLevel -> PacketNumber -> IO ()

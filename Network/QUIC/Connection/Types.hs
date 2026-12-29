@@ -369,7 +369,7 @@ data Connection = Connection
     --   one, as they share a packet number space.
     , peerReceived      :: Array EncryptionLevel (IORef Int64Set)
     -- ^ The packet numbers processed, by space, kept within
-    --   'Network.QUIC.Connection.PacketNumber.receivedWindow' of the largest.
+    --   'receivedWindow' of the largest.
     , streamTable       :: TVar StreamTable
     , -- | What a stream the application has closed still owes the
       -- connection's window, for as long as the peer has not finished it.
