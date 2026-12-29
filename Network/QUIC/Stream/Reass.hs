@@ -255,11 +255,12 @@ insertFrag s d m0 = Map.insert s1 (Frag e2 ds2) m2
         Nothing -> (e, ds1, m0)
 
 -- | Two sequences of chunks one after the other, copying the two that meet
---   into one if either is small.
+--   into one if both are small.  A large one is never copied again, or each
+--   octet after a held block would cost a copy of the block.
 joinChunks :: Seq StreamData -> Seq StreamData -> Seq StreamData
 joinChunks xs ys = case (viewr xs, viewl ys) of
     (xs' :> x, y :< ys')
-        | BS.length x < minReassChunk || BS.length y < minReassChunk ->
+        | BS.length x < minReassChunk && BS.length y < minReassChunk ->
             (xs' |> (x <> y)) >< ys'
     _ -> xs >< ys
 
