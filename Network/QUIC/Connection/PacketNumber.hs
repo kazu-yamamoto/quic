@@ -5,7 +5,6 @@ module Network.QUIC.Connection.PacketNumber (
     setPeerPacketNumber,
     getPeerPacketNumber,
     recordPeerPacketNumber,
-    receivedWindow,
 ) where
 
 import Network.QUIC.Types.Int64Set qualified as IntSet
@@ -35,11 +34,6 @@ setPeerPacketNumber Connection{..} lvl n =
 
 ----------------------------------------------------------------
 -- Peer's packet numbers processed, against duplicates
-
--- | How far below the largest a packet number is remembered.  Older ones
---   are taken as duplicates (RFC 9000 Sec 12.3).
-receivedWindow :: PacketNumber
-receivedWindow = 4096
 
 -- | Recording a packet number of the peer, 'False' if it may be a duplicate.
 recordPeerPacketNumber

@@ -7,6 +7,12 @@ import Network.QUIC.Types.Int64Set qualified as IntSet
 
 type PacketNumber = Int64
 
+-- | How far below the largest a received packet number is remembered.  Older
+--   ones are taken as duplicates (RFC 9000 Sec 12.3), and are not
+--   acknowledged again (Sec 13.2.3).
+receivedWindow :: PacketNumber
+receivedWindow = 4096
+
 type Range = Int64
 type Gap = Int64
 
