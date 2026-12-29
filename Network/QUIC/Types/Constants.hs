@@ -86,9 +86,9 @@ reassFragmentCost = 256
 reassWindowFactor :: Int
 reassWindowFactor = 2
 
--- | Below this, a chunk joined to a held fragment is copied together with
---   its neighbour, so that contiguous one-octet frames cannot buy what
---   scattered ones are refused: every chunk but the last is at least this.
+-- | Two chunks of a held fragment which meet are copied into one if both are
+--   below this, so that contiguous one-octet frames cannot buy what scattered
+--   ones are refused: no two chunks next to each other are below this.
 minReassChunk :: Int
 minReassChunk = 256
 

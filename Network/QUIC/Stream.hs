@@ -4,6 +4,7 @@ module Network.QUIC.Stream (
     streamId,
     streamConnection,
     streamResetTx,
+    streamReass, -- testing
     newStream,
     TxStreamData (..),
     StreamState (..),
@@ -57,6 +58,7 @@ module Network.QUIC.Stream (
     reassCost,
     dropReass,
     Reass (..),
+    Frag (..), -- testing
     emptyReass,
 
     -- * Table
