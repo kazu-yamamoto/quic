@@ -161,7 +161,8 @@ library
 
     if os(windows)
         cc-options:    -D_WINDOWS
-        build-depends: network >=4.0.1
+        -- 4.0.3.0 breaks waiting on a socket again with GHC 9.12.
+        build-depends: network (>=4.0.1 && <4.0.3) || >=4.0.4
 
 executable quic-server
     main-is:            quic-server.hs
